@@ -62,7 +62,7 @@
               style="background:var(--navy);border:1px solid var(--navy-light);color:var(--white);padding:9px 14px;border-radius:8px;font-size:13px;">
               <option value="">All Categories</option>
             </select>
-            <button class="btn btn-primary" onclick="openModal('productModal')">
+            <button class="btn btn-primary" onclick="openNewProductModal()">
               ＋ Add Product
             </button>
           </div>
@@ -106,6 +106,12 @@
           <div class="form-group" style="grid-column: 1/-1;">
             <label>Product Name *</label>
             <input type="text" id="pName" placeholder="e.g. Basmati Rice 25kg" required />
+          </div>
+          <div class="form-group" style="grid-column: 1/-1;">
+            <label for="productPhotosFile">Product photos (1 to 4 required) *</label>
+            <input id="productPhotosFile" type="file" accept="image/jpeg,image/png,image/webp" multiple onchange="handleProductPhotos(event)" />
+            <small style="display:block;color:var(--muted);margin-top:6px;">Photos are resized before saving. Customers can open them while browsing products.</small>
+            <div id="productPhotoPreviews" style="display:flex;flex-wrap:wrap;gap:12px;margin-top:12px;"></div>
           </div>
           <div class="form-group">
             <label>Category *</label>
@@ -157,6 +163,9 @@
   <script src="js/app.js"></script>
   <script>
     /* ── Products Page Logic ── */
+    let productPhotos = [];
+    let productPhotosProcessing = false;
+    let productPhotosGeneration = 0;
 
     // ---- Populate category dropdowns ----
     function populateCategoryDropdowns() {
@@ -216,6 +225,107 @@
   `).join('');
     }
 
+    function renderProductPhotoPreviews() {
+      const container = document.getElementById('productPhotoPreviews');
+      container.replaceChildren();
+      productPhotos.forEach((photo, index) => {
+        const preview = document.createElement('div');
+        preview.style.cssText = 'position:relative;width:92px;height:92px;';
+        const image = document.createElement('img');
+        image.src = photo;
+        image.alt = `Product photo ${index + 1}`;
+        image.style.cssText = 'width:92px;height:92px;object-fit:cover;border-radius:8px;border:1px solid var(--navy-light);';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-danger btn-sm';
+        remove.textContent = '×';
+        remove.setAttribute('aria-label', `Remove product photo ${index + 1}`);
+        remove.style.cssText = 'position:absolute;top:3px;right:3px;padding:2px 7px;';
+        remove.addEventListener('click', () => {
+          productPhotos.splice(index, 1);
+          renderProductPhotoPreviews();
+        });
+        preview.append(image, remove);
+        container.appendChild(preview);
+      });
+    }
+
+    function readProductPhoto(file) {
+      return new Promise((resolve, reject) => {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+          return reject(new Error('Choose JPEG, PNG, or WebP product photos.'));
+        }
+        if (file.size > 10 * 1024 * 1024) return reject(new Error('Each source photo must be smaller than 10 MB.'));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('A selected photo could not be read.'));
+        reader.onload = () => {
+          const image = new Image();
+          image.onerror = () => reject(new Error('A selected photo could not be opened.'));
+          image.onload = () => {
+            if (!image.width || !image.height) return reject(new Error('A selected photo has invalid dimensions.'));
+            const maxSize = 800;
+            const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(image.width * scale);
+            canvas.height = Math.round(image.height * scale);
+            const context = canvas.getContext('2d');
+            if (!context) return reject(new Error('Photo resizing is not supported by this browser.'));
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const photo = canvas.toDataURL('image/jpeg', 0.8);
+            if (photo.length > 2 * 1024 * 1024) return reject(new Error('A resized photo is still too large. Choose a smaller image.'));
+            resolve(photo);
+          };
+          image.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleProductPhotos(event) {
+      const input = event.target;
+      const files = Array.from(input.files || []);
+      input.value = '';
+      if (productPhotos.length + files.length > 4) {
+        showAlert('Add no more than 4 product photos.', 'error');
+        return;
+      }
+      if (!files.length) return;
+      const generation = ++productPhotosGeneration;
+      productPhotosProcessing = true;
+      input.disabled = true;
+      try {
+        const photos = await Promise.all(files.map(readProductPhoto));
+        if (generation !== productPhotosGeneration) return;
+        productPhotos.push(...photos);
+        renderProductPhotoPreviews();
+      } catch (error) {
+        if (generation === productPhotosGeneration) showAlert(error.message, 'error');
+      } finally {
+        if (generation === productPhotosGeneration) {
+          productPhotosProcessing = false;
+          input.disabled = false;
+        }
+      }
+    }
+
+    function openNewProductModal() {
+      productPhotosGeneration++;
+      productPhotosProcessing = false;
+      document.getElementById('productPhotosFile').disabled = false;
+      document.getElementById('editProductId').value = '';
+      document.getElementById('modalTitle').textContent = 'Add New Product';
+      document.getElementById('pName').value = '';
+      document.getElementById('pCategory').selectedIndex = 0;
+      document.getElementById('pUnit').value = 'piece';
+      document.getElementById('pUnitPrice').value = '';
+      document.getElementById('pCostPrice').value = '';
+      document.getElementById('pStock').value = '';
+      document.getElementById('pReorder').value = '';
+      productPhotos = [];
+      renderProductPhotoPreviews();
+      openModal('productModal');
+    }
+
     // ---- Save product (Create or Update) ----
     function saveProduct() {
       const editId = document.getElementById('editProductId').value;
@@ -234,17 +344,25 @@
         showAlert('Please fill all required fields.', 'error');
         return;
       }
+      if (productPhotosProcessing) {
+        showAlert('Wait for the selected photos to finish processing.', 'error');
+        return;
+      }
+      if (productPhotos.length < 1 || productPhotos.length > 4) {
+        showAlert('Add at least 1 and no more than 4 product photos.', 'error');
+        return;
+      }
 
       if (editId) {
         // ---- UPDATE existing product ----
         // SQL equivalent: UPDATE products SET ... WHERE product_id = editId
-        apiRequest('/api/products', { method: 'POST', body: JSON.stringify({ id: parseInt(editId), name, categoryId: catId, unitPrice, costPrice, unit, stock, reorder }) })
+        apiRequest('/api/products', { method: 'POST', body: JSON.stringify({ id: parseInt(editId), name, categoryId: catId, unitPrice, costPrice, unit, stock, reorder, photos: productPhotos }) })
           .then(() => apiRequest('/api/db').then(data => { DB = data; closeModal('productModal'); renderProducts(); showAlert('Product updated successfully!'); }))
           .catch(error => showAlert(error.message, 'error'));
       } else {
         // ---- CREATE new product ----
         // SQL equivalent: INSERT INTO products (...) VALUES (...)
-        apiRequest('/api/products', { method: 'POST', body: JSON.stringify({ name, categoryId: catId, unitPrice, costPrice, unit, stock, reorder }) })
+        apiRequest('/api/products', { method: 'POST', body: JSON.stringify({ name, categoryId: catId, unitPrice, costPrice, unit, stock, reorder, photos: productPhotos }) })
           .then(() => apiRequest('/api/db').then(data => { DB = data; closeModal('productModal'); renderProducts(); showAlert('Product added successfully!'); }))
           .catch(error => showAlert(error.message, 'error'));
       }
@@ -257,6 +375,9 @@
       const p = DB.products.find(p => p.id === id);
       if (!p) return;
 
+      productPhotosGeneration++;
+      productPhotosProcessing = false;
+      document.getElementById('productPhotosFile').disabled = false;
       // Populate form fields
       document.getElementById('editProductId').value = p.id;
       document.getElementById('pName').value = p.name;
@@ -266,6 +387,8 @@
       document.getElementById('pUnit').value = p.unit;
       document.getElementById('pStock').value = p.stock;
       document.getElementById('pReorder').value = p.reorder;
+      productPhotos = Array.isArray(p.photos) ? [...p.photos] : [];
+      renderProductPhotoPreviews();
       document.getElementById('modalTitle').textContent = 'Edit Product';
 
       openModal('productModal');
@@ -287,13 +410,6 @@
           .catch(error => showAlert(error.message, 'error'));
       }
     }
-
-    // ---- Reset modal when opening for Add ----
-    document.getElementById('productModal').querySelector('button[onclick="openModal(\'productModal\')"]');
-    document.querySelector('[onclick="openModal(\'productModal\')"]')?.addEventListener('click', () => {
-      document.getElementById('editProductId').value = '';
-      document.getElementById('modalTitle').textContent = 'Add New Product';
-    });
 
     // ---- Search & Filter listeners ----
     document.getElementById('productSearch').addEventListener('input', e => {

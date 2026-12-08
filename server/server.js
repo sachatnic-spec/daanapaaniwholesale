@@ -5,7 +5,7 @@ const { Pool } = require('pg');
 const crypto = require('crypto');
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 const pool = new Pool({
     host: process.env.PGHOST || 'localhost',
@@ -70,6 +70,26 @@ function passwordMatches(password, user) {
     const stored = Buffer.from(user.password_hash, 'hex');
     const incoming = Buffer.from(passwordHash(password, user.password_salt), 'hex');
     return stored.length === incoming.length && crypto.timingSafeEqual(stored, incoming);
+}
+
+function validateProductPhotos(photos) {
+    if (!Array.isArray(photos) || photos.length < 1 || photos.length > 4) {
+        return 'Add between 1 and 4 product photos.';
+    }
+    for (const photo of photos) {
+        if (typeof photo !== 'string' || photo.length > 2 * 1024 * 1024) {
+            return 'Each product photo must be a valid JPEG smaller than 1.5 MB after processing.';
+        }
+        const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(photo);
+        if (!match) return 'Product photos must be valid JPEG images.';
+        const image = Buffer.from(match[1], 'base64');
+        if (image.length < 4 || image.length > 1.5 * 1024 * 1024 ||
+            image.toString('base64') !== match[1] ||
+            image[0] !== 0xFF || image[1] !== 0xD8 || image[2] !== 0xFF) {
+            return 'Each product photo must be a valid JPEG smaller than 1.5 MB after processing.';
+        }
+    }
+    return null;
 }
 
 async function addAudit(req, action, entityType, entityId, details, queryable = pool) {
@@ -210,6 +230,7 @@ async function initDatabase() {
     await pool.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS photo_data TEXT`);
     await pool.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS latitude NUMERIC(10,7)`);
     await pool.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS longitude NUMERIC(10,7)`);
+    await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS photos JSONB NOT NULL DEFAULT '[]'::jsonb`);
     await pool.query(`CREATE TABLE IF NOT EXISTS customer_rates (
         customer_id INTEGER NOT NULL REFERENCES customers(customer_id) ON DELETE CASCADE,
         product_id INTEGER NOT NULL REFERENCES products(product_id) ON DELETE CASCADE,
@@ -280,6 +301,21 @@ async function initDatabase() {
         details TEXT,
         ip_address VARCHAR(60),
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS staff_performance_targets (
+        target_id BIGSERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES app_users(user_id) ON DELETE CASCADE,
+        period_start DATE NOT NULL CHECK (EXTRACT(DAY FROM period_start)=1),
+        billed_value NUMERIC(14,2) CHECK (billed_value >= 0),
+        bills_created INTEGER CHECK (bills_created >= 0),
+        orders_created INTEGER CHECK (orders_created >= 0),
+        account_payment_amount NUMERIC(14,2) CHECK (account_payment_amount >= 0),
+        bill_payments INTEGER CHECK (bill_payments >= 0),
+        expense_budget NUMERIC(14,2) CHECK (expense_budget >= 0),
+        tracked_actions INTEGER CHECK (tracked_actions >= 0),
+        updated_by INTEGER NOT NULL REFERENCES app_users(user_id),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id,period_start)
     )`);
     await pool.query(`CREATE TABLE IF NOT EXISTS expenses (
         expense_id SERIAL PRIMARY KEY,
@@ -357,8 +393,11 @@ app.get('/api/superadmin/performance', requireSuperAdmin, async (req, res, next)
             const parsed = new Date(`${value}T00:00:00.000Z`);
             return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
         };
-        if (!validDate(from) || !validDate(to) || from > to) {
-            return res.status(400).json({ error: 'Choose a valid date range.' });
+        const monthEnd = validDate(from)
+            ? new Date(Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5, 7)), 0)).toISOString().slice(0, 10)
+            : '';
+        if (!validDate(from) || !validDate(to) || !from.endsWith('-01') || to !== monthEnd) {
+            return res.status(400).json({ error: 'Choose a complete calendar month.' });
         }
 
         const result = await pool.query(`WITH bills_by_user AS (
@@ -400,7 +439,11 @@ app.get('/api/superadmin/performance', requireSuperAdmin, async (req, res, next)
                 COALESCE(e.expenses_recorded,0)::int "expensesRecorded",
                 COALESCE(e.expense_amount,0) "expenseAmount",
                 COALESCE(bp.bill_payments,0)::int "billPayments",
-                COALESCE(a.actions,0)::int "trackedActions"
+                COALESCE(a.actions,0)::int "trackedActions",
+                t.billed_value "targetBilledValue",t.bills_created "targetBillsCreated",
+                t.orders_created "targetOrdersCreated",t.account_payment_amount "targetAccountPaymentAmount",
+                t.bill_payments "targetBillPayments",t.expense_budget "targetExpenseBudget",
+                t.tracked_actions "targetTrackedActions",t.updated_at::text "targetUpdatedAt"
             FROM app_users u
             LEFT JOIN bills_by_user b ON b.user_id=u.user_id
             LEFT JOIN orders_by_user o ON o.user_id=u.user_id
@@ -408,6 +451,7 @@ app.get('/api/superadmin/performance', requireSuperAdmin, async (req, res, next)
             LEFT JOIN expenses_by_user e ON e.user_id=u.user_id
             LEFT JOIN bill_payments_by_user bp ON bp.user_id=u.user_id
             LEFT JOIN actions_by_user a ON a.user_id=u.user_id
+            LEFT JOIN staff_performance_targets t ON t.user_id=u.user_id AND t.period_start=$1::date
             WHERE u.role NOT IN ('superadmin','customer')
             ORDER BY COALESCE(a.actions,0) DESC,COALESCE(b.invoice_value,0) DESC,u.display_name`,
         [from, to]);
@@ -415,11 +459,102 @@ app.get('/api/superadmin/performance', requireSuperAdmin, async (req, res, next)
     } catch (error) { next(error); }
 });
 
+app.put('/api/superadmin/performance/targets/:userId', requireSuperAdmin, async (req, res, next) => {
+    const client = await pool.connect();
+    let transactionStarted = false;
+    try {
+        const body = req.body || {};
+        const userId = Number(req.params.userId);
+        const periodStart = String(body.periodStart || '').trim();
+        const targets = body.targets;
+        if (!targets || typeof targets !== 'object' || Array.isArray(targets)) {
+            return res.status(400).json({ error: 'Provide target values as an object.' });
+        }
+        const dateValue = new Date(`${periodStart}T00:00:00.000Z`);
+        const validPeriod = /^\d{4}-\d{2}-01$/.test(periodStart) &&
+            !Number.isNaN(dateValue.getTime()) &&
+            dateValue.toISOString().slice(0, 10) === periodStart;
+        const targetDefinitions = [
+            ['billedValue', 'amount'],
+            ['billsCreated', 'count'],
+            ['ordersCreated', 'count'],
+            ['accountPaymentAmount', 'amount'],
+            ['billPayments', 'count'],
+            ['expenseBudget', 'amount'],
+            ['trackedActions', 'count']
+        ];
+        const normalizedTargets = {};
+        for (const [key, type] of targetDefinitions) {
+            const value = targets[key];
+            if (value === undefined || value === null) {
+                normalizedTargets[key] = null;
+                continue;
+            }
+            if (typeof value !== 'number' && typeof value !== 'string') {
+                return res.status(400).json({ error: 'Target values must be numeric.' });
+            }
+            if (typeof value === 'string' && value.trim() === '') {
+                normalizedTargets[key] = null;
+                continue;
+            }
+            const number = Number(value);
+            const validAmount = type === 'amount' && Number.isFinite(number) && number >= 0 &&
+                number <= 999999999999.99 &&
+                Math.abs(number * 100 - Math.round(number * 100)) < 0.00001;
+            const validCount = type === 'count' && Number.isSafeInteger(number) &&
+                number >= 0 && number <= 2147483647;
+            if (!validAmount && !validCount) {
+                return res.status(400).json({
+                    error: 'Targets must be non-negative; counts must be whole numbers and amounts may have at most two decimals.'
+                });
+            }
+            normalizedTargets[key] = number;
+        }
+        if (!Number.isSafeInteger(userId) || userId < 1 || !validPeriod) {
+            return res.status(400).json({ error: 'Choose a staff account and a valid target month.' });
+        }
+
+        const user = await client.query(
+            `SELECT user_id FROM app_users WHERE user_id=$1 AND role NOT IN ('superadmin','customer')`,
+            [userId]
+        );
+        if (!user.rows.length) return res.status(404).json({ error: 'Staff account not found.' });
+
+        await client.query('BEGIN');
+        transactionStarted = true;
+        const values = [
+            userId, periodStart, normalizedTargets.billedValue, normalizedTargets.billsCreated,
+            normalizedTargets.ordersCreated, normalizedTargets.accountPaymentAmount,
+            normalizedTargets.billPayments, normalizedTargets.expenseBudget,
+            normalizedTargets.trackedActions, req.user.userId
+        ];
+        const saved = await client.query(`INSERT INTO staff_performance_targets
+            (user_id,period_start,billed_value,bills_created,orders_created,account_payment_amount,
+                bill_payments,expense_budget,tracked_actions,updated_by)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+            ON CONFLICT (user_id,period_start) DO UPDATE SET
+                billed_value=EXCLUDED.billed_value,bills_created=EXCLUDED.bills_created,
+                orders_created=EXCLUDED.orders_created,account_payment_amount=EXCLUDED.account_payment_amount,
+                bill_payments=EXCLUDED.bill_payments,expense_budget=EXCLUDED.expense_budget,
+                tracked_actions=EXCLUDED.tracked_actions,updated_by=EXCLUDED.updated_by,
+                updated_at=CURRENT_TIMESTAMP
+            RETURNING target_id`, values);
+        await addAudit(req, 'SET_PERFORMANCE_TARGET', 'performance_target', Number(saved.rows[0].target_id),
+            `Staff=${userId}; period=${periodStart}; targets=${JSON.stringify(normalizedTargets)}`, client);
+        await client.query('COMMIT');
+        transactionStarted = false;
+        res.json({ ok: true });
+    } catch (error) {
+        if (transactionStarted) await client.query('ROLLBACK');
+        next(error);
+    } finally { client.release(); }
+});
+
 app.get('/api/db', requireAuth, async (_req, res, next) => {
     try {
         const [categories, products, customers, bills, inventory, customerRates, orders, orderItems, billItems, expenses, customerPayments] = await Promise.all([
             pool.query('SELECT category_id id, category_name name FROM categories ORDER BY category_id'),
-            pool.query('SELECT product_id id, product_name name, category_id "categoryId", unit_price "unitPrice", cost_price "costPrice", unit_type unit, stock_qty stock, reorder_level reorder FROM products ORDER BY product_id'),
+            pool.query('SELECT product_id id, product_name name, category_id "categoryId", unit_price "unitPrice", cost_price "costPrice", unit_type unit, stock_qty stock, reorder_level reorder, photos FROM products ORDER BY product_id'),
             pool.query('SELECT customer_id id, customer_name name, phone, email, address, gst_number gst, credit_limit credit, repeat_order_days "repeatOrderDays", photo_data "photoData", latitude, longitude FROM customers ORDER BY customer_id'),
             pool.query(`SELECT b.bill_id id,b.customer_id "customerId",b.bill_date::text date,b.due_date::text "dueDate",b.total_amount total,b.discount_pct discount,b.tax_pct tax,b.final_amount final,b.paid_amount "paidAmount",b.balance_amount "balanceAmount",b.payment_status status,b.payment_mode mode,b.created_by "createdBy",b.paid_by "paidBy",c1.username "createdByName",c2.username "paidByName" FROM bills b LEFT JOIN app_users c1 ON c1.user_id=b.created_by LEFT JOIN app_users c2 ON c2.user_id=b.paid_by ORDER BY b.bill_id`),
             pool.query('SELECT il.log_id id, il.product_id "productId", il.change_type type, il.quantity qty, il.remarks, il.log_date::text date FROM inventory_log il ORDER BY il.log_id'),
@@ -445,7 +580,7 @@ app.get('/api/customer/portal', requireCustomer, async (req, res, next) => {
         const [profile, products, orders, orderItems, bills, advancePayments] = await Promise.all([
             pool.query(`SELECT customer_name name,phone,email,address,gst_number gst,photo_data "photoData",latitude,longitude
                 FROM customers WHERE customer_id=$1`, [customerId]),
-            pool.query(`SELECT p.product_id id,p.product_name name,p.unit_type unit,p.stock_qty stock,
+            pool.query(`SELECT p.product_id id,p.product_name name,p.unit_type unit,p.stock_qty stock,p.photos,
                 COALESCE(cr.custom_unit_price,p.unit_price) "unitPrice"
                 FROM products p LEFT JOIN customer_rates cr ON cr.product_id=p.product_id AND cr.customer_id=$1
                 ORDER BY p.product_name`, [customerId]),
@@ -681,10 +816,13 @@ app.delete('/api/expenses/:id', requireAuth, async (req, res, next) => {
 
 app.post('/api/products', requireAuth, async (req, res, next) => {
     try {
-        const p = req.body;
+        const p = req.body || {};
+        const photosError = validateProductPhotos(p.photos);
+        if (photosError) return res.status(400).json({ error: photosError });
         let result;
-        if (p.id) result = await pool.query(`UPDATE products SET product_name=$1,category_id=$2,unit_price=$3,cost_price=$4,unit_type=$5,stock_qty=$6,reorder_level=$7 WHERE product_id=$8 RETURNING product_id`, [p.name, p.categoryId, p.unitPrice, p.costPrice, p.unit, p.stock, p.reorder, p.id]);
-        else result = await pool.query(`INSERT INTO products(product_name,category_id,unit_price,cost_price,unit_type,stock_qty,reorder_level) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING product_id`, [p.name, p.categoryId, p.unitPrice, p.costPrice, p.unit, p.stock, p.reorder]);
+        if (p.id) result = await pool.query(`UPDATE products SET product_name=$1,category_id=$2,unit_price=$3,cost_price=$4,unit_type=$5,stock_qty=$6,reorder_level=$7,photos=$8::jsonb WHERE product_id=$9 RETURNING product_id`, [p.name, p.categoryId, p.unitPrice, p.costPrice, p.unit, p.stock, p.reorder, JSON.stringify(p.photos), p.id]);
+        else result = await pool.query(`INSERT INTO products(product_name,category_id,unit_price,cost_price,unit_type,stock_qty,reorder_level,photos) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb) RETURNING product_id`, [p.name, p.categoryId, p.unitPrice, p.costPrice, p.unit, p.stock, p.reorder, JSON.stringify(p.photos)]);
+        if (!result.rows.length) return res.status(404).json({ error: 'Product not found.' });
         res.json({ id: result.rows[0].product_id });
     } catch (error) { next(error); }
 });
@@ -751,19 +889,178 @@ app.post('/api/bills', requireAuth, async (req, res, next) => {
     } catch (error) { await client.query('ROLLBACK'); next(error); } finally { client.release(); }
 });
 
-app.post('/api/bills/:id/pay', requireAuth, async (req, res, next) => {
+app.put('/api/bills/:id', requireSuperAdmin, async (req, res, next) => {
+    let client;
+    let transactionStarted = false;
     try {
-        const amountInput = req.body.amount;
+        const billId = Number(req.params.id);
+        const body = req.body || {};
+        const discountPct = Number(body.discountPct);
+        const dueDate = body.dueDate ? String(body.dueDate).trim() : null;
+        const dateValue = dueDate ? new Date(`${dueDate}T00:00:00.000Z`) : null;
+        const validDueDate = !dueDate ||
+            (/^\d{4}-\d{2}-\d{2}$/.test(dueDate) && !Number.isNaN(dateValue.getTime()) &&
+                dateValue.toISOString().slice(0, 10) === dueDate);
+        if (!Number.isSafeInteger(billId) || billId < 1 ||
+            !Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50 ||
+            Math.abs(discountPct * 100 - Math.round(discountPct * 100)) > 0.00001 ||
+            !validDueDate || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 100) {
+            return res.status(400).json({ error: 'Enter valid bill items, discount, and due date.' });
+        }
+
+        const maxMoneyCents = 999999999999;
+        const items = [];
+        let subtotalCents = 0;
+        for (const item of body.items) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                return res.status(400).json({ error: 'Each bill item must be an object with product details.' });
+            }
+            const productId = Number(item.productId);
+            const quantity = Number(item.qty);
+            const unitPrice = Number(item.unitPrice);
+            const unitPriceCents = Math.round(unitPrice * 100);
+            if (!Number.isSafeInteger(productId) || productId < 1 ||
+                !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2147483647 ||
+                !Number.isFinite(unitPrice) || unitPrice <= 0 ||
+                Math.abs(unitPrice * 100 - unitPriceCents) > 0.00001 ||
+                unitPriceCents > 9999999999) {
+                return res.status(400).json({ error: 'Each bill item needs a valid product, positive whole quantity, and price.' });
+            }
+            const lineCents = unitPriceCents * quantity;
+            if (!Number.isSafeInteger(lineCents) || lineCents > maxMoneyCents) {
+                return res.status(400).json({ error: 'A bill item total exceeds the supported amount.' });
+            }
+            subtotalCents += lineCents;
+            if (!Number.isSafeInteger(subtotalCents) || subtotalCents > maxMoneyCents) {
+                return res.status(400).json({ error: 'The bill total exceeds the supported amount.' });
+            }
+            items.push({
+                productId,
+                quantity,
+                unitPrice: unitPriceCents / 100,
+                subtotal: lineCents / 100
+            });
+        }
+
+        const discountCents = Math.round(subtotalCents * discountPct / 100);
+        const afterDiscountCents = subtotalCents - discountCents;
+        client = await pool.connect();
+        await client.query('BEGIN');
+        transactionStarted = true;
+        const billResult = await client.query(`SELECT bill_id,customer_id,COALESCE(paid_amount,0) paid_amount,
+            payment_status,tax_pct FROM bills WHERE bill_id=$1 FOR UPDATE`, [billId]);
+        if (!billResult.rows.length) return res.status(404).json({ error: 'Bill not found.' });
+        const bill = billResult.rows[0];
+        if (Number(bill.paid_amount) !== 0 || bill.payment_status !== 'Unpaid') {
+            return res.status(409).json({ error: 'Only unpaid bills with no payment recorded can be edited.' });
+        }
+
+        const previousItems = await client.query(
+            'SELECT product_id,quantity FROM bill_items WHERE bill_id=$1',
+            [billId]
+        );
+        const previousQuantities = new Map();
+        const updatedQuantities = new Map();
+        previousItems.rows.forEach(item => {
+            const productId = Number(item.product_id);
+            previousQuantities.set(productId, (previousQuantities.get(productId) || 0) + Number(item.quantity));
+        });
+        items.forEach(item => {
+            updatedQuantities.set(item.productId, (updatedQuantities.get(item.productId) || 0) + item.quantity);
+        });
+        const productIds = [...new Set([...previousQuantities.keys(), ...updatedQuantities.keys()])].sort((a, b) => a - b);
+        const productResult = await client.query(
+            'SELECT product_id,stock_qty FROM products WHERE product_id=ANY($1::int[]) ORDER BY product_id FOR UPDATE',
+            [productIds]
+        );
+        if (productResult.rows.length !== productIds.length) {
+            return res.status(400).json({ error: 'One or more selected products are no longer available.' });
+        }
+        const products = new Map(productResult.rows.map(product => [Number(product.product_id), Number(product.stock_qty)]));
+        for (const productId of productIds) {
+            const delta = (updatedQuantities.get(productId) || 0) - (previousQuantities.get(productId) || 0);
+            const newStock = products.get(productId) - delta;
+            if (newStock < 0) {
+                return res.status(409).json({ error: `Insufficient stock for product ID ${productId}.` });
+            }
+            if (newStock > 2147483647) {
+                return res.status(409).json({ error: `Stock for product ID ${productId} exceeds the supported quantity.` });
+            }
+        }
+
+        for (const productId of productIds) {
+            const delta = (updatedQuantities.get(productId) || 0) - (previousQuantities.get(productId) || 0);
+            if (delta > 0) {
+                await client.query('UPDATE products SET stock_qty=stock_qty-$1 WHERE product_id=$2', [delta, productId]);
+                await client.query(`INSERT INTO inventory_log(product_id,change_type,quantity,remarks)
+                    VALUES($1,'Sale',$2,$3)`, [productId, -delta, `Additional stock for edited Bill #${billId}`]);
+            } else if (delta < 0) {
+                await client.query('UPDATE products SET stock_qty=stock_qty+$1 WHERE product_id=$2', [-delta, productId]);
+                await client.query(`INSERT INTO inventory_log(product_id,change_type,quantity,remarks)
+                    VALUES($1,'Return',$2,$3)`, [productId, -delta, `Stock returned from edited Bill #${billId}`]);
+            }
+        }
+
+        await client.query('DELETE FROM bill_items WHERE bill_id=$1', [billId]);
+        for (const item of items) {
+            await client.query(`INSERT INTO bill_items(bill_id,product_id,quantity,unit_price,subtotal)
+                VALUES($1,$2,$3,$4,$5)`,
+            [billId, item.productId, item.quantity, item.unitPrice.toFixed(2), item.subtotal.toFixed(2)]);
+        }
+        const taxPct = Number(bill.tax_pct) || 0;
+        const taxCents = Math.round(afterDiscountCents * taxPct / 100);
+        const finalCents = afterDiscountCents + taxCents;
+        if (!Number.isSafeInteger(finalCents) || finalCents > maxMoneyCents) {
+            return res.status(400).json({ error: 'The final bill amount exceeds the supported amount.' });
+        }
+        const total = (subtotalCents / 100).toFixed(2);
+        const final = (finalCents / 100).toFixed(2);
+        const updatedBill = await client.query(`UPDATE bills SET total_amount=$1,discount_pct=$2,
+            final_amount=$3,paid_amount=0,balance_amount=$3,payment_status='Unpaid',due_date=$4
+            WHERE bill_id=$5 AND COALESCE(paid_amount,0)=0 RETURNING bill_id`,
+        [total, discountPct.toFixed(2), final, dueDate, billId]);
+        if (!updatedBill.rows.length) return res.status(409).json({ error: 'This bill can no longer be edited.' });
+        await addAudit(req, 'EDIT_UNPAID_BILL', 'bill', billId,
+            `Subtotal=${total}; discount=${discountPct.toFixed(2)}; total=${final}; itemCount=${items.length}`, client);
+        await client.query('COMMIT');
+        transactionStarted = false;
+        res.json({ id: billId, total: Number(total), final: Number(final) });
+    } catch (error) {
+        if (transactionStarted) {
+            await client.query('ROLLBACK');
+            transactionStarted = false;
+        }
+        next(error);
+    } finally {
+        if (client) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            client.release();
+        }
+    }
+});
+
+app.post('/api/bills/:id/pay', requireAuth, async (req, res, next) => {
+    let client;
+    let transactionStarted = false;
+    try {
+        const body = req.body || {};
+        const amountInput = body.amount;
         const amount = Number(amountInput);
-        const mode = req.body.mode || 'Cash';
-        const dueDate = req.body.dueDate ? String(req.body.dueDate).trim() : null;
-        if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+        const mode = body.mode || 'Cash';
+        const dueDate = body.dueDate ? String(body.dueDate).trim() : null;
+        const parsedDueDate = dueDate ? new Date(`${dueDate}T00:00:00.000Z`) : null;
+        if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+            Number.isNaN(parsedDueDate.getTime()) || parsedDueDate.toISOString().slice(0, 10) !== dueDate)) {
             return res.status(400).json({ error: 'Enter a valid collection due date.' });
         }
         if (amountInput === undefined || amountInput === null || String(amountInput).trim() === '' || !Number.isFinite(amount) || amount < 0) {
             return res.status(400).json({ error: 'Enter a valid amount of zero or more.' });
         }
-        const bill = await pool.query('SELECT final_amount, COALESCE(paid_amount,0) paid_amount FROM bills WHERE bill_id=$1', [req.params.id]);
+        client = await pool.connect();
+        await client.query('BEGIN');
+        transactionStarted = true;
+        const bill = await client.query(`SELECT final_amount,COALESCE(paid_amount,0) paid_amount
+            FROM bills WHERE bill_id=$1 FOR UPDATE`, [req.params.id]);
         if (!bill.rows.length) return res.status(404).json({ error: 'Bill not found' });
 
         const currentPaid = Number(bill.rows[0].paid_amount) || 0;
@@ -778,8 +1075,11 @@ app.post('/api/bills/:id/pay', requireAuth, async (req, res, next) => {
             }
             const status = balanceAmount === 0 ? 'Paid' : currentPaid > 0 ? 'Partial' : 'Unpaid';
             const savedDueDate = balanceAmount === 0 ? null : dueDate;
-            await pool.query('UPDATE bills SET due_date=$1 WHERE bill_id=$2', [savedDueDate, req.params.id]);
-            await addAudit(req, 'UPDATE_BILL_DUE_DATE', 'bill', Number(req.params.id), `Updated due date without collecting payment; balance=${balanceAmount}; dueDate=${savedDueDate || 'cleared'}`);
+            await client.query('UPDATE bills SET due_date=$1 WHERE bill_id=$2', [savedDueDate, req.params.id]);
+            await addAudit(req, 'UPDATE_BILL_DUE_DATE', 'bill', Number(req.params.id),
+                `Updated due date without collecting payment; balance=${balanceAmount}; dueDate=${savedDueDate || 'cleared'}`, client);
+            await client.query('COMMIT');
+            transactionStarted = false;
             return res.json({ paidAmount: currentPaid, balanceAmount, status, dueDate: savedDueDate });
         }
         const paidAmount = Math.min(Number(bill.rows[0].final_amount), currentPaid + amount);
@@ -789,10 +1089,26 @@ app.post('/api/bills/:id/pay', requireAuth, async (req, res, next) => {
             return res.status(400).json({ error: 'Collection Due Date is required for a remaining balance.' });
         }
         const savedDueDate = balanceAmount === 0 ? null : dueDate;
-        await pool.query(`UPDATE bills SET paid_amount=$1,balance_amount=$2,payment_status=$3,payment_mode=$4,paid_by=$5,due_date=$6 WHERE bill_id=$7`, [paidAmount, balanceAmount, status, mode, req.user.userId, savedDueDate, req.params.id]);
-        await addAudit(req, 'COLLECT_PAYMENT', 'bill', Number(req.params.id), `Collected ${amount}; paid=${paidAmount}; balance=${balanceAmount}; mode=${mode}; dueDate=${savedDueDate || 'cleared'}`);
+        await client.query(`UPDATE bills SET paid_amount=$1,balance_amount=$2,payment_status=$3,
+            payment_mode=$4,paid_by=$5,due_date=$6 WHERE bill_id=$7`,
+        [paidAmount, balanceAmount, status, mode, req.user.userId, savedDueDate, req.params.id]);
+        await addAudit(req, 'COLLECT_PAYMENT', 'bill', Number(req.params.id),
+            `Collected ${amount}; paid=${paidAmount}; balance=${balanceAmount}; mode=${mode}; dueDate=${savedDueDate || 'cleared'}`, client);
+        await client.query('COMMIT');
+        transactionStarted = false;
         res.json({ paidAmount, balanceAmount, status, dueDate: savedDueDate });
-    } catch (error) { next(error); }
+    } catch (error) {
+        if (transactionStarted) {
+            await client.query('ROLLBACK');
+            transactionStarted = false;
+        }
+        next(error);
+    } finally {
+        if (client) {
+            if (transactionStarted) await client.query('ROLLBACK');
+            client.release();
+        }
+    }
 });
 
 app.post('/api/inventory', requireAuth, async (req, res, next) => {

@@ -7,7 +7,38 @@
   <title>Billing | DaanaPaani Traders</title>
   <link rel="stylesheet" href="css/style.css" />
   <style>
-    /* Print styles handled in css/style.css */
+    .bill-edit-line {
+      display: grid;
+      grid-template-columns: minmax(160px, 2fr) minmax(75px, .7fr) minmax(110px, 1fr) auto;
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 10px;
+    }
+
+    .bill-edit-line label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .bill-edit-line input,
+    .bill-edit-line select {
+      width: 100%;
+    }
+
+    @media (max-width: 600px) {
+      .bill-edit-line {
+        grid-template-columns: 1fr 1fr;
+        padding: 12px;
+        border: 1px solid var(--navy-light);
+        border-radius: 8px;
+      }
+
+      .bill-edit-product {
+        grid-column: 1 / -1;
+      }
+    }
   </style>
 </head>
 
@@ -321,6 +352,60 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="billEditModal">
+    <div class="modal" style="max-width:820px;">
+      <div class="modal-header">
+        <h3 id="billEditTitle">Edit Unpaid Bill</h3>
+        <button class="modal-close" onclick="closeModal('billEditModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:13px;color:var(--muted);margin-bottom:16px;">Only SuperAdmin can edit bills with no payment recorded. Customer and bill date remain unchanged.</p>
+        <div class="form-grid" style="margin-bottom:16px;">
+          <div class="form-group">
+            <label>Customer</label>
+            <input id="billEditCustomer" readonly />
+          </div>
+          <div class="form-group">
+            <label>Bill Date</label>
+            <input id="billEditDate" readonly />
+          </div>
+          <div class="form-group">
+            <label for="billEditDueDate">Collection Due Date</label>
+            <input id="billEditDueDate" type="date" />
+          </div>
+          <div class="form-group">
+            <label for="billEditDiscount">Discount (%)</label>
+            <input id="billEditDiscount" type="number" min="0" max="50" step="0.5" value="0" oninput="updateBillEditTotals()" />
+          </div>
+          <div class="form-group">
+            <label>Tax (%)</label>
+            <input id="billEditTax" readonly />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+          <h4 style="color:var(--amber);">Bill items</h4>
+          <button type="button" class="btn btn-outline btn-sm" onclick="addBillEditLine()">＋ Add item</button>
+        </div>
+        <div id="billEditItems"></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+          <table style="width:280px;">
+            <tbody>
+              <tr><td>Subtotal</td><td id="billEditSubtotal" style="text-align:right;">₹0.00</td></tr>
+              <tr><td>Discount</td><td id="billEditDiscountTotal" style="text-align:right;color:var(--green);">-₹0.00</td></tr>
+              <tr><td>Tax</td><td id="billEditTaxTotal" style="text-align:right;">₹0.00</td></tr>
+              <tr class="grand-total"><td><strong>New total</strong></td><td id="billEditFinal" style="text-align:right;"><strong>₹0.00</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="billEditError" class="alert alert-error" role="alert"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" onclick="closeModal('billEditModal')">Cancel</button>
+        <button id="billEditSaveButton" class="btn btn-primary" onclick="saveBillEdit()">Save Bill Changes</button>
+      </div>
+    </div>
+  </div>
+
   <!-- BILL PREVIEW / PRINT MODAL -->
   <div class="modal-overlay" id="previewModal">
     <div class="modal" style="max-width:600px;">
@@ -468,6 +553,7 @@
 
     let cartItems = [];  // Holds current bill's line items
     let accountPaymentSubmitting = false;
+    let editingBill = null;
 
     // ---- Render billing stats ----
     function renderStats() {
@@ -574,12 +660,194 @@
       <td>${b.dueDate ? formatDate(b.dueDate) : '—'}</td>
       <td style="display:flex;gap:6px;">
         <button class="btn btn-outline btn-sm" onclick="viewBill(${b.id})">👁️ View</button>
+        ${signedInUser?.role === 'superadmin' && b.status === 'Unpaid' && Number(b.paidAmount || 0) === 0
+            ? `<button class="btn btn-edit btn-sm" onclick="editBillBeforePayment(${b.id})">✏️ Edit</button>`
+            : ''}
         ${b.status !== 'Paid'
             ? `<button class="btn btn-edit btn-sm" onclick="markPaid(${b.id})">✅ Mark Paid</button>`
             : ''}
       </td>
     </tr>`;
       }).join('');
+    }
+
+    function currentBillEditItems() {
+      return Array.from(document.querySelectorAll('#billEditItems .bill-edit-line')).map(row => ({
+        productId: Number(row.querySelector('[data-field="product"]').value),
+        qty: Number(row.querySelector('[data-field="quantity"]').value),
+        unitPrice: Number(row.querySelector('[data-field="unitPrice"]').value)
+      }));
+    }
+
+    function updateBillEditTotals() {
+      const items = currentBillEditItems();
+      const discountPct = Number(document.getElementById('billEditDiscount').value) || 0;
+      const taxPct = Number(document.getElementById('billEditTax').value) || 0;
+      const billTotals = calculateBillTotals(items.map(item => ({
+        subtotal: item.qty * item.unitPrice
+      })), discountPct);
+      const taxAmount = billTotals.afterDisc * taxPct / 100;
+      const finalAmount = billTotals.afterDisc + taxAmount;
+      document.getElementById('billEditSubtotal').textContent = formatCurrency(billTotals.subtotal);
+      document.getElementById('billEditDiscountTotal').textContent = `-${formatCurrency(billTotals.discountAmt)}`;
+      document.getElementById('billEditTaxTotal').textContent = formatCurrency(taxAmount);
+      document.getElementById('billEditFinal').textContent = formatCurrency(finalAmount);
+    }
+
+    function renderBillEditLines(items) {
+      const container = document.getElementById('billEditItems');
+      container.replaceChildren();
+      items.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'bill-edit-line';
+        const productField = document.createElement('div');
+        productField.className = 'bill-edit-product';
+        const productLabel = document.createElement('label');
+        productLabel.textContent = 'Product';
+        const productSelect = document.createElement('select');
+        productSelect.dataset.field = 'product';
+        DB.products.forEach(product => {
+          const option = document.createElement('option');
+          option.value = product.id;
+          option.textContent = product.name;
+          productSelect.appendChild(option);
+        });
+        productSelect.value = item.productId;
+        productLabel.appendChild(productSelect);
+        productField.appendChild(productLabel);
+
+        const quantityField = document.createElement('div');
+        const quantityLabel = document.createElement('label');
+        quantityLabel.textContent = 'Quantity';
+        const quantityInput = document.createElement('input');
+        quantityInput.type = 'number';
+        quantityInput.min = '1';
+        quantityInput.step = '1';
+        quantityInput.value = item.qty;
+        quantityInput.dataset.field = 'quantity';
+        quantityLabel.appendChild(quantityInput);
+        quantityField.appendChild(quantityLabel);
+
+        const priceField = document.createElement('div');
+        const priceLabel = document.createElement('label');
+        priceLabel.textContent = 'Unit price (₹)';
+        const priceInput = document.createElement('input');
+        priceInput.type = 'number';
+        priceInput.min = '0.01';
+        priceInput.step = '0.01';
+        priceInput.value = item.unitPrice;
+        priceInput.dataset.field = 'unitPrice';
+        priceLabel.appendChild(priceInput);
+        priceField.appendChild(priceLabel);
+
+        const removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'btn btn-danger btn-sm';
+        removeButton.textContent = 'Remove';
+        removeButton.addEventListener('click', () => {
+          row.remove();
+          updateBillEditTotals();
+        });
+        productSelect.addEventListener('change', () => {
+          const productId = Number(productSelect.value);
+          const product = DB.products.find(entry => Number(entry.id) === productId);
+          const customRate = (DB.customerRates || []).find(rate =>
+            Number(rate.customerId) === Number(editingBill.customerId) &&
+            Number(rate.productId) === productId);
+          if (product) priceInput.value = customRate?.customUnitPrice ?? product.unitPrice;
+          updateBillEditTotals();
+        });
+        quantityInput.addEventListener('input', updateBillEditTotals);
+        priceInput.addEventListener('input', updateBillEditTotals);
+        row.append(productField, quantityField, priceField, removeButton);
+        container.appendChild(row);
+      });
+      updateBillEditTotals();
+    }
+
+    function addBillEditLine() {
+      if (!DB.products.length) {
+        showAlert('Add a product before editing this bill.', 'error');
+        return;
+      }
+      const product = DB.products[0];
+      const customRate = (DB.customerRates || []).find(rate =>
+        Number(rate.customerId) === Number(editingBill?.customerId) &&
+        Number(rate.productId) === Number(product.id));
+      const items = currentBillEditItems();
+      items.push({ productId: product.id, qty: 1, unitPrice: customRate?.customUnitPrice ?? product.unitPrice });
+      renderBillEditLines(items);
+    }
+
+    function editBillBeforePayment(id) {
+      if (signedInUser?.role !== 'superadmin') {
+        showAlert('Only SuperAdmin can edit bills.', 'error');
+        return;
+      }
+      const bill = DB.bills.find(entry => Number(entry.id) === Number(id));
+      if (!bill || bill.status !== 'Unpaid' || Number(bill.paidAmount || 0) !== 0) {
+        showAlert('Only bills with no payment recorded can be edited.', 'error');
+        return;
+      }
+      editingBill = bill;
+      document.getElementById('billEditTitle').textContent = `Edit Unpaid Bill #${String(bill.id).padStart(4, '0')}`;
+      document.getElementById('billEditCustomer').value = getCustomerName(bill.customerId);
+      document.getElementById('billEditDate').value = bill.date || '';
+      document.getElementById('billEditDueDate').value = bill.dueDate || '';
+      document.getElementById('billEditDiscount').value = bill.discount || 0;
+      document.getElementById('billEditTax').value = bill.tax || 0;
+      document.getElementById('billEditError').textContent = '';
+      document.getElementById('billEditError').className = 'alert alert-error';
+      const items = (DB.billItems || [])
+        .filter(item => Number(item.billId) === Number(id))
+        .map(item => ({ productId: Number(item.productId), qty: Number(item.quantity), unitPrice: Number(item.unitPrice) }));
+      renderBillEditLines(items);
+      openModal('billEditModal');
+    }
+
+    async function saveBillEdit() {
+      const errorBox = document.getElementById('billEditError');
+      errorBox.textContent = '';
+      errorBox.className = 'alert alert-error';
+      if (signedInUser?.role !== 'superadmin' || !editingBill) {
+        errorBox.textContent = 'Only SuperAdmin can edit bills.';
+        errorBox.className = 'alert alert-error show';
+        return;
+      }
+      const items = currentBillEditItems();
+      const discountPct = Number(document.getElementById('billEditDiscount').value);
+      const dueDate = document.getElementById('billEditDueDate').value || null;
+      if (!items.length || items.some(item =>
+        !Number.isInteger(item.productId) || item.productId < 1 ||
+        !Number.isInteger(item.qty) || item.qty < 1 ||
+        !Number.isFinite(item.unitPrice) || item.unitPrice <= 0) ||
+        !Number.isFinite(discountPct) || discountPct < 0 || discountPct > 50) {
+        errorBox.textContent = 'Add valid items, quantities, prices, and a discount from 0 to 50%.';
+        errorBox.className = 'alert alert-error show';
+        return;
+      }
+
+      const saveButton = document.getElementById('billEditSaveButton');
+      saveButton.disabled = true;
+      try {
+        await apiRequest(`/api/bills/${editingBill.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ items, discountPct, dueDate })
+        });
+        DB = await apiRequest('/api/db');
+        const editedBillId = editingBill.id;
+        editingBill = null;
+        closeModal('billEditModal');
+        renderBills();
+        renderStats();
+        showAlert('Bill updated successfully.');
+        viewBill(editedBillId);
+      } catch (error) {
+        errorBox.textContent = error.message || 'Could not update this bill.';
+        errorBox.className = 'alert alert-error show';
+      } finally {
+        saveButton.disabled = false;
+      }
     }
 
     function renderAccountPayments() {

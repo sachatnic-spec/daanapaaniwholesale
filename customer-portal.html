@@ -299,6 +299,14 @@
         </section>
     </main>
 
+    <dialog id="productPhotosDialog" aria-labelledby="productPhotosTitle" class="m-auto max-h-[90dvh] w-[calc(100%-24px)] max-w-2xl rounded-2xl p-4 backdrop:bg-slate-950/70">
+        <div class="mb-4 flex items-center justify-between gap-3">
+            <h2 id="productPhotosTitle" class="text-lg font-bold text-slate-900">Product photos</h2>
+            <button type="button" onclick="document.getElementById('productPhotosDialog').close()" aria-label="Close product photos" class="min-h-11 rounded-lg border border-slate-200 px-3 text-slate-600">Close</button>
+        </div>
+        <div id="productPhotoGallery" class="grid grid-cols-2 gap-3"></div>
+    </dialog>
+
     <div id="orderActionBar" class="order-action-bar fixed inset-x-3 z-20 hidden rounded-2xl border border-brand-100 bg-white p-3 shadow-xl sm:bottom-6 sm:left-auto sm:right-6 sm:w-96" aria-live="polite">
         <div class="flex items-center justify-between gap-3">
             <div class="min-w-0">
@@ -423,17 +431,35 @@
             const products = portalData.products.filter(product => product.name.toLowerCase().includes(search));
             document.getElementById('catalog').innerHTML = products.length ? products.map(product => `
                 <article class="flex min-w-0 items-center justify-between gap-3 p-4 sm:px-5">
-                    <div class="min-w-0">
-                        <p class="break-words font-semibold leading-snug text-slate-900">${escapeHtml(product.name)}</p>
-                        <p class="mt-1 text-sm font-bold text-slate-700">${money(product.unitPrice)} <span class="font-normal text-slate-500">/ ${escapeHtml(product.unit || 'unit')}</span></p>
-                        <p id="in-cart-${Number(product.id)}" class="mt-1 text-xs font-semibold text-brand-700 ${cart.some(item => Number(item.productId) === Number(product.id)) ? '' : 'hidden'}">
-                            ${cart.some(item => Number(item.productId) === Number(product.id)) ? `In cart: ${cart.find(item => Number(item.productId) === Number(product.id)).quantity}` : ''}
-                        </p>
+                    <div class="flex min-w-0 items-center gap-3">
+                        ${Array.isArray(product.photos) && product.photos.length
+                            ? `<button type="button" onclick="openProductPhotos(${Number(product.id)})" aria-label="View ${product.photos.length} photos of ${escapeHtml(product.name)}" class="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                                <img src="${escapeHtml(product.photos[0])}" alt="${escapeHtml(product.name)}" loading="lazy" class="h-full w-full object-cover">
+                                ${product.photos.length > 1 ? `<span class="absolute inset-x-0 bottom-0 bg-slate-950/70 py-0.5 text-center text-[10px] font-bold text-white">${product.photos.length} photos</span>` : ''}
+                            </button>`
+                            : `<div aria-label="No product photo available" class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400"><i class="fa-solid fa-image"></i></div>`}
+                        <div class="min-w-0">
+                            <p class="break-words font-semibold leading-snug text-slate-900">${escapeHtml(product.name)}</p>
+                            <p class="mt-1 text-sm font-bold text-slate-700">${money(product.unitPrice)} <span class="font-normal text-slate-500">/ ${escapeHtml(product.unit || 'unit')}</span></p>
+                            <p id="in-cart-${Number(product.id)}" class="mt-1 text-xs font-semibold text-brand-700 ${cart.some(item => Number(item.productId) === Number(product.id)) ? '' : 'hidden'}">
+                                ${cart.some(item => Number(item.productId) === Number(product.id)) ? `In cart: ${cart.find(item => Number(item.productId) === Number(product.id)).quantity}` : ''}
+                            </p>
+                        </div>
                     </div>
                     <button onclick="addToCart(${Number(product.id)})" aria-label="Add ${escapeHtml(product.name)} to order" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-brand-50 px-4 text-sm font-bold text-brand-700 hover:bg-brand-100">
                         <i class="fa-solid fa-plus text-xs"></i> Add
                     </button>
                 </article>`).join('') : '<p class="p-6 text-sm text-slate-500">No matching products found.</p>';
+        }
+        function openProductPhotos(productId) {
+            const product = portalData.products.find(item => Number(item.id) === Number(productId));
+            const photos = Array.isArray(product?.photos) ? product.photos.slice(0, 4) : [];
+            if (!product || !photos.length) return;
+            document.getElementById('productPhotosTitle').textContent = `${product.name} photos`;
+            document.getElementById('productPhotoGallery').innerHTML = photos.map((photo, index) => `
+                <img src="${escapeHtml(photo)}" alt="${escapeHtml(product.name)} photo ${index + 1}" class="max-h-[55dvh] w-full rounded-xl bg-slate-100 object-contain">`
+            ).join('');
+            document.getElementById('productPhotosDialog').showModal();
         }
         function addToCart(productId) {
             const product = portalData.products.find(item => Number(item.id) === Number(productId));

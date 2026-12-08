@@ -21,6 +21,7 @@ if (signedInUser?.role === 'customer' &&
 }
 if (signedInUser?.role === 'superadmin' &&
   !window.location.pathname.endsWith('superadmin.html') &&
+  !window.location.pathname.endsWith('billing.html') &&
   !window.location.pathname.endsWith('login.html')) {
   window.location.href = 'superadmin.html';
 }
@@ -230,6 +231,13 @@ function initSidebar() {
   const hamburger = document.getElementById('hamburger');
   const sidebar = document.querySelector('.sidebar');
   const overlay = document.getElementById('sidebarOverlay');
+  const nav = document.querySelector('.sidebar-nav');
+
+  if (signedInUser?.role === 'superadmin' && nav && !nav.querySelector('a[href="superadmin.html"]')) {
+    const item = document.createElement('li');
+    item.innerHTML = '<a href="superadmin.html"><span class="nav-icon">📈</span> Team Performance</a>';
+    nav.appendChild(item);
+  }
 
   if (hamburger && sidebar) {
     hamburger.addEventListener('click', (event) => {

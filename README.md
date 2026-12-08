@@ -45,6 +45,7 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 
 ### 📦 Product Management
 - Add, edit, and delete products
+- Admins can add up to four product photos (at least one required); customers can view them while ordering
 - Categorize products (Groceries, Electronics, Beverages, etc.)
 - Set selling price, cost price, and unit type
 - View profit margin per product
@@ -65,6 +66,7 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 
 ### 🧾 Billing System
 - Create itemized invoices with multiple products
+- SuperAdmins can edit bill items, unit prices, discounts, and due dates before any payment is recorded; inventory is adjusted with the bill
 - Auto-calculate GST (18%) and discounts
 - Mark bills as Paid / Unpaid / Partial
 - Record customer on-account payments; apply them to the oldest unpaid bills first and automatically use any surplus as credit on future bills
@@ -79,7 +81,9 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 
 ### 📈 SuperAdmin Performance
 - A SuperAdmin-only report shows bill count and value, staff-attributed orders, bill-payment events, on-account collections, expenses, and tracked activity by staff account.
-- Use the date filters to review a reporting period. Customer-submitted orders are not attributed to staff, and their counts are excluded.
+- Review results by month and set editable monthly targets for each staff account: billed value, bills, staff-attributed orders, on-account collections, bill-payment events, expense budgets, and tracked actions. Expense targets are maximum budgets; the other targets are minimum goals.
+- Customer-submitted orders are not attributed to staff, and their counts are excluded.
+- There is no built-in SuperAdmin username or password. The login uses the values configured in the server environment.
 - Provision the account by setting `SUPERADMIN_USERNAME` and `SUPERADMIN_PASSWORD` in the server environment before starting the backend. Both must be set together; the password must be 12 to 200 characters. If neither is set, no SuperAdmin account is created. Optional `SUPERADMIN_DISPLAY_NAME` controls its display name.
 - The configured account is created or updated at server startup, including resetting its password to the configured value. Keep these environment variables secure and do not commit them to source control.
 
