@@ -2140,7 +2140,39 @@ thead th {
 }
 
 .login-card .form-group {
+
   margin-bottom: 18px;
+
+}
+
+.password-field {
+  position: relative;
+}
+
+.password-field input {
+  padding-right: 58px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  min-height: 36px;
+  padding: 4px 8px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  background: var(--navy-light);
+  color: var(--navy);
 }
 
 .login-submit {
@@ -2172,6 +2204,15 @@ thead th {
 
   .login-card h1 {
     font-size: 19px;
+  }
+
+  .login-card .form-group input {
+    min-height: 48px;
+    font-size: 16px;
+  }
+
+  .login-submit {
+    min-height: 48px;
   }
 }
 

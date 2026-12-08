@@ -18,18 +18,30 @@
         <p>Sign in to continue</p>
         <form id="loginForm">
             <div class="form-group">
-                <label>Username</label>
+                <label>Username or mobile number</label>
                 <input id="loginUsername" autocomplete="username" required />
             </div>
             <div class="form-group">
-                <label>Password</label>
-                <input id="loginPassword" type="password" autocomplete="current-password" required />
+                <label for="loginPassword">Password</label>
+                <div class="password-field">
+                    <input id="loginPassword" type="password" autocomplete="current-password" required />
+                    <button class="password-toggle" type="button" aria-label="Show password" aria-pressed="false" onclick="toggleLoginPassword()">Show</button>
+                </div>
             </div>
             <div id="loginError" class="alert alert-error"></div>
             <button class="btn btn-primary login-submit" type="submit">Sign In</button>
         </form>
     </main>
     <script>
+        function toggleLoginPassword() {
+            const input = document.getElementById('loginPassword');
+            const button = document.querySelector('.password-toggle');
+            const visible = input.type === 'password';
+            input.type = visible ? 'text' : 'password';
+            button.textContent = visible ? 'Hide' : 'Show';
+            button.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} password`);
+            button.setAttribute('aria-pressed', String(visible));
+        }
         document.getElementById('loginForm').addEventListener('submit', async (event) => {
             event.preventEvent?.();
             event.preventDefault();
@@ -49,7 +61,8 @@
                 if (!response.ok) throw new Error(data.error || 'Login failed');
                 sessionStorage.setItem('authToken', data.token);
                 sessionStorage.setItem('authUser', JSON.stringify(data.user));
-                window.location.href = 'index.html';
+                window.location.href = data.user.role === 'customer' ? 'customer-portal.html' :
+                    data.user.role === 'superadmin' ? 'superadmin.html' : 'index.html';
             } catch (error) {
                 errorBox.className = 'alert alert-error show';
                 errorBox.textContent = error.message;

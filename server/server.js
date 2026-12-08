@@ -19,11 +19,17 @@ const sessions = new Map();
 
 function createToken(user) {
     const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { userId: user.user_id, username: user.username, displayName: user.display_name, role: user.role });
+    sessions.set(token, {
+        userId: user.user_id || null,
+        customerId: user.customer_id || null,
+        username: user.username,
+        displayName: user.display_name,
+        role: user.role
+    });
     return token;
 }
 
-function requireAuth(req, res, next) {
+function requireSession(req, res, next) {
     const token = req.headers.authorization?.replace(/^Bearer\s+/i, '') || req.body?.authToken;
     const session = sessions.get(token);
     if (!session) return res.status(401).json({ error: 'Please sign in again.' });
@@ -31,9 +37,91 @@ function requireAuth(req, res, next) {
     next();
 }
 
-async function addAudit(req, action, entityType, entityId, details) {
-    await pool.query(`INSERT INTO audit_log(user_id,username,action,entity_type,entity_id,details,ip_address)
+function requireAuth(req, res, next) {
+    requireSession(req, res, () => {
+        if (req.user.role === 'customer') return res.status(403).json({ error: 'Administrator access is required.' });
+        next();
+    });
+}
+
+function requireCustomer(req, res, next) {
+    requireSession(req, res, () => {
+        if (req.user.role !== 'customer' || !req.user.customerId) {
+            return res.status(403).json({ error: 'Customer access is required.' });
+        }
+        next();
+    });
+}
+
+function requireSuperAdmin(req, res, next) {
+    requireSession(req, res, () => {
+        if (req.user.role !== 'superadmin') {
+            return res.status(403).json({ error: 'SuperAdmin access is required.' });
+        }
+        next();
+    });
+}
+
+function passwordHash(password, salt) {
+    return crypto.pbkdf2Sync(password, salt, 120000, 64, 'sha512').toString('hex');
+}
+
+function passwordMatches(password, user) {
+    const stored = Buffer.from(user.password_hash, 'hex');
+    const incoming = Buffer.from(passwordHash(password, user.password_salt), 'hex');
+    return stored.length === incoming.length && crypto.timingSafeEqual(stored, incoming);
+}
+
+async function addAudit(req, action, entityType, entityId, details, queryable = pool) {
+    await queryable.query(`INSERT INTO audit_log(user_id,username,action,entity_type,entity_id,details,ip_address)
         VALUES($1,$2,$3,$4,$5,$6,$7)`, [req.user.userId, req.user.username, action, entityType, entityId, details, req.ip || null]);
+}
+
+async function applyCustomerCredits(client, customerId, billIds = null) {
+    const billFilter = Array.isArray(billIds) ? ' AND bill_id=ANY($2::int[])' : '';
+    const billParams = Array.isArray(billIds) ? [customerId, billIds] : [customerId];
+    const bills = await client.query(`SELECT bill_id,final_amount,paid_amount
+        FROM bills
+        WHERE customer_id=$1 AND final_amount>COALESCE(paid_amount,0)${billFilter}
+        ORDER BY bill_date ASC,bill_id ASC
+        FOR UPDATE`, billParams);
+    const payments = await client.query(`SELECT payment_id,unallocated_amount,payment_mode,collected_by
+        FROM customer_payments
+        WHERE customer_id=$1 AND unallocated_amount>0
+        ORDER BY payment_date ASC,payment_id ASC
+        FOR UPDATE`, [customerId]);
+    let appliedTotal = 0;
+
+    for (const payment of payments.rows) {
+        const originalUnallocated = Number(payment.unallocated_amount);
+        let unallocated = originalUnallocated;
+        for (const bill of bills.rows) {
+            if (unallocated <= 0) break;
+            const currentPaid = Number(bill.paid_amount) || 0;
+            const pending = Math.max(0, Number(bill.final_amount) - currentPaid);
+            if (!pending) continue;
+
+            const allocation = Number(Math.min(pending, unallocated).toFixed(2));
+            const paidAmount = Number((currentPaid + allocation).toFixed(2));
+            const balanceAmount = Number(Math.max(0, Number(bill.final_amount) - paidAmount).toFixed(2));
+            const status = balanceAmount === 0 ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Unpaid';
+            await client.query(`UPDATE bills SET paid_amount=$1,balance_amount=$2,payment_status=$3,
+                payment_mode=$4,paid_by=$5,due_date=CASE WHEN $2=0 THEN NULL ELSE due_date END
+                WHERE bill_id=$6`,
+            [paidAmount, balanceAmount, status, payment.payment_mode, payment.collected_by, bill.bill_id]);
+            await client.query(`INSERT INTO customer_payment_allocations(payment_id,bill_id,amount)
+                VALUES($1,$2,$3)`, [payment.payment_id, bill.bill_id, allocation]);
+            bill.paid_amount = paidAmount;
+            unallocated = Number((unallocated - allocation).toFixed(2));
+            appliedTotal += allocation;
+        }
+        if (unallocated !== originalUnallocated) {
+            await client.query('UPDATE customer_payments SET unallocated_amount=$1 WHERE payment_id=$2',
+                [unallocated, payment.payment_id]);
+        }
+    }
+
+    return Number(appliedTotal.toFixed(2));
 }
 
 async function deductInventory(client, productId, qty, billId) {
@@ -79,20 +167,28 @@ app.post('/api/auth/login', async (req, res, next) => {
         const username = String(req.body.username || '').trim().toLowerCase();
         const password = String(req.body.password || '');
         const result = await pool.query('SELECT * FROM app_users WHERE LOWER(username)=LOWER($1) AND is_active=TRUE', [username]);
-        if (!result.rows.length) return res.status(401).json({ error: 'Invalid username or password.' });
-        const user = result.rows[0];
-        const hash = crypto.pbkdf2Sync(password, user.password_salt, 120000, 64, 'sha512').toString('hex');
-        const stored = Buffer.from(user.password_hash, 'hex');
-        const incoming = Buffer.from(hash, 'hex');
-        if (stored.length !== incoming.length || !crypto.timingSafeEqual(stored, incoming)) {
+        if (result.rows.length && passwordMatches(password, result.rows[0])) {
+            const user = result.rows[0];
+            const token = createToken(user);
+            return res.json({ token, user: { id: user.user_id, username: user.username, displayName: user.display_name, role: user.role } });
+        }
+        const customerResult = await pool.query(`SELECT ca.account_id user_id,ca.customer_id,ca.username,ca.password_hash,ca.password_salt,
+            c.customer_name display_name,'customer' role
+            FROM customer_accounts ca JOIN customers c ON c.customer_id=ca.customer_id
+            WHERE LOWER(ca.username)=LOWER($1) AND ca.is_active=TRUE`, [username]);
+        if (!customerResult.rows.length || !passwordMatches(password, customerResult.rows[0])) {
             return res.status(401).json({ error: 'Invalid username or password.' });
         }
-        const token = createToken(user);
-        res.json({ token, user: { id: user.user_id, username: user.username, displayName: user.display_name, role: user.role } });
+        const customer = customerResult.rows[0];
+        const token = createToken(customer);
+        res.json({
+            token,
+            user: { id: customer.customer_id, username: customer.username, displayName: customer.display_name, role: customer.role }
+        });
     } catch (error) { next(error); }
 });
 
-app.post('/api/auth/logout', requireAuth, (req, res) => {
+app.post('/api/auth/logout', requireSession, (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
     sessions.delete(token);
     res.json({ ok: true });
@@ -131,6 +227,49 @@ async function initDatabase() {
         is_active BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS customer_accounts (
+        account_id SERIAL PRIMARY KEY,
+        customer_id INTEGER NOT NULL UNIQUE REFERENCES customers(customer_id) ON DELETE CASCADE,
+        username VARCHAR(100) NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS customer_payments (
+        payment_id BIGSERIAL PRIMARY KEY,
+        customer_id INTEGER NOT NULL REFERENCES customers(customer_id) ON DELETE RESTRICT,
+        payment_date DATE NOT NULL,
+        amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+        unallocated_amount NUMERIC(12,2) NOT NULL CHECK (unallocated_amount >= 0 AND unallocated_amount <= amount),
+        payment_mode payment_mode_type NOT NULL DEFAULT 'Cash',
+        notes TEXT,
+        collected_by INTEGER REFERENCES app_users(user_id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS customer_payment_allocations (
+        allocation_id BIGSERIAL PRIMARY KEY,
+        payment_id BIGINT NOT NULL REFERENCES customer_payments(payment_id) ON DELETE RESTRICT,
+        bill_id INTEGER NOT NULL REFERENCES bills(bill_id) ON DELETE RESTRICT,
+        amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(payment_id,bill_id)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS customer_payments_customer_date_idx
+        ON customer_payments(customer_id,payment_date,payment_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS customer_payment_allocations_bill_idx
+        ON customer_payment_allocations(bill_id)`);
+    const customers = await pool.query('SELECT customer_id, phone FROM customers');
+    for (const customer of customers.rows) {
+        const existing = await pool.query('SELECT account_id FROM customer_accounts WHERE customer_id=$1', [customer.customer_id]);
+        if (!existing.rows.length) {
+            const salt = crypto.randomBytes(16).toString('hex');
+            const hash = passwordHash(`${customer.phone}@123`, salt);
+            await pool.query(`INSERT INTO customer_accounts(customer_id,username,password_hash,password_salt)
+                VALUES($1,$2,$3,$4) ON CONFLICT (customer_id) DO NOTHING`,
+            [customer.customer_id, customer.phone, hash, salt]);
+        }
+    }
     await pool.query(`CREATE TABLE IF NOT EXISTS audit_log (
         audit_id BIGSERIAL PRIMARY KEY,
         user_id INTEGER REFERENCES app_users(user_id),
@@ -181,11 +320,104 @@ async function initDatabase() {
         await pool.query(`INSERT INTO app_users(username,display_name,password_hash,password_salt,role)
             VALUES('admin','Administrator',$1,$2,'admin')`, [hash, salt]);
     }
+
+    const superAdminUsername = String(process.env.SUPERADMIN_USERNAME || '').trim();
+    const superAdminPassword = String(process.env.SUPERADMIN_PASSWORD || '');
+    if (superAdminUsername || superAdminPassword) {
+        if (!superAdminUsername || superAdminUsername.length > 100 ||
+            superAdminPassword.length < 12 || superAdminPassword.length > 200) {
+            throw new Error('Set SUPERADMIN_USERNAME and a SUPERADMIN_PASSWORD of 12 to 200 characters.');
+        }
+        const salt = crypto.randomBytes(16).toString('hex');
+        const hash = passwordHash(superAdminPassword, salt);
+        const existingSuperAdmin = await pool.query(
+            'SELECT user_id FROM app_users WHERE LOWER(username)=LOWER($1)',
+            [superAdminUsername]
+        );
+        if (existingSuperAdmin.rows.length) {
+            await pool.query(`UPDATE app_users SET display_name=$1,password_hash=$2,password_salt=$3,
+                role='superadmin',is_active=TRUE WHERE user_id=$4`,
+            [String(process.env.SUPERADMIN_DISPLAY_NAME || 'Super Administrator').slice(0, 150),
+                hash, salt, existingSuperAdmin.rows[0].user_id]);
+        } else {
+            await pool.query(`INSERT INTO app_users(username,display_name,password_hash,password_salt,role)
+                VALUES($1,$2,$3,$4,'superadmin')`,
+            [superAdminUsername, String(process.env.SUPERADMIN_DISPLAY_NAME || 'Super Administrator').slice(0, 150),
+                hash, salt]);
+        }
+    }
 }
+
+app.get('/api/superadmin/performance', requireSuperAdmin, async (req, res, next) => {
+    try {
+        const from = String(req.query.from || '').trim();
+        const to = String(req.query.to || '').trim();
+        const validDate = value => {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+            const parsed = new Date(`${value}T00:00:00.000Z`);
+            return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+        };
+        if (!validDate(from) || !validDate(to) || from > to) {
+            return res.status(400).json({ error: 'Choose a valid date range.' });
+        }
+
+        const result = await pool.query(`WITH bills_by_user AS (
+                SELECT created_by user_id,COUNT(*)::int bills_created,COALESCE(SUM(final_amount),0) invoice_value
+                FROM bills WHERE created_by IS NOT NULL AND bill_date BETWEEN $1::date AND $2::date
+                GROUP BY created_by
+            ), orders_by_user AS (
+                SELECT created_by user_id,COUNT(*)::int orders_created
+                FROM orders WHERE created_by IS NOT NULL AND order_date BETWEEN $1::date AND $2::date
+                GROUP BY created_by
+            ), account_payments_by_user AS (
+                SELECT collected_by user_id,COUNT(*)::int account_payments,
+                    COALESCE(SUM(amount),0) account_payment_amount
+                FROM customer_payments
+                WHERE collected_by IS NOT NULL AND payment_date BETWEEN $1::date AND $2::date
+                GROUP BY collected_by
+            ), expenses_by_user AS (
+                SELECT created_by user_id,COUNT(*)::int expenses_recorded,COALESCE(SUM(amount),0) expense_amount
+                FROM expenses WHERE created_by IS NOT NULL AND expense_date BETWEEN $1::date AND $2::date
+                GROUP BY created_by
+            ), bill_payments_by_user AS (
+                SELECT user_id,COUNT(*)::int bill_payments
+                FROM audit_log
+                WHERE action='COLLECT_PAYMENT' AND user_id IS NOT NULL
+                    AND created_at >= $1::date AND created_at < $2::date + INTERVAL '1 day'
+                GROUP BY user_id
+            ), actions_by_user AS (
+                SELECT user_id,COUNT(*)::int actions
+                FROM audit_log
+                WHERE user_id IS NOT NULL AND created_at >= $1::date
+                    AND created_at < $2::date + INTERVAL '1 day'
+                GROUP BY user_id
+            )
+            SELECT u.user_id id,u.username,u.display_name "displayName",u.role,u.is_active "isActive",
+                COALESCE(b.bills_created,0)::int "billsCreated",COALESCE(b.invoice_value,0) "invoiceValue",
+                COALESCE(o.orders_created,0)::int "ordersCreated",
+                COALESCE(p.account_payments,0)::int "accountPayments",
+                COALESCE(p.account_payment_amount,0) "accountPaymentAmount",
+                COALESCE(e.expenses_recorded,0)::int "expensesRecorded",
+                COALESCE(e.expense_amount,0) "expenseAmount",
+                COALESCE(bp.bill_payments,0)::int "billPayments",
+                COALESCE(a.actions,0)::int "trackedActions"
+            FROM app_users u
+            LEFT JOIN bills_by_user b ON b.user_id=u.user_id
+            LEFT JOIN orders_by_user o ON o.user_id=u.user_id
+            LEFT JOIN account_payments_by_user p ON p.user_id=u.user_id
+            LEFT JOIN expenses_by_user e ON e.user_id=u.user_id
+            LEFT JOIN bill_payments_by_user bp ON bp.user_id=u.user_id
+            LEFT JOIN actions_by_user a ON a.user_id=u.user_id
+            WHERE u.role NOT IN ('superadmin','customer')
+            ORDER BY COALESCE(a.actions,0) DESC,COALESCE(b.invoice_value,0) DESC,u.display_name`,
+        [from, to]);
+        res.json({ from, to, users: result.rows });
+    } catch (error) { next(error); }
+});
 
 app.get('/api/db', requireAuth, async (_req, res, next) => {
     try {
-        const [categories, products, customers, bills, inventory, customerRates, orders, orderItems, billItems, expenses] = await Promise.all([
+        const [categories, products, customers, bills, inventory, customerRates, orders, orderItems, billItems, expenses, customerPayments] = await Promise.all([
             pool.query('SELECT category_id id, category_name name FROM categories ORDER BY category_id'),
             pool.query('SELECT product_id id, product_name name, category_id "categoryId", unit_price "unitPrice", cost_price "costPrice", unit_type unit, stock_qty stock, reorder_level reorder FROM products ORDER BY product_id'),
             pool.query('SELECT customer_id id, customer_name name, phone, email, address, gst_number gst, credit_limit credit, repeat_order_days "repeatOrderDays", photo_data "photoData", latitude, longitude FROM customers ORDER BY customer_id'),
@@ -195,10 +427,227 @@ app.get('/api/db', requireAuth, async (_req, res, next) => {
             pool.query(`SELECT o.order_id id,o.customer_id "customerId",o.order_date::text "orderDate",o.delivery_status "deliveryStatus",o.delivery_date::text "deliveryDate",o.notes,o.bill_id "billId",o.created_by "createdBy",u.username "createdByName",o.created_at::text "createdAt" FROM orders o LEFT JOIN app_users u ON u.user_id=o.created_by ORDER BY o.order_date DESC,o.order_id DESC`),
             pool.query('SELECT order_item_id id,order_id "orderId",product_id "productId",quantity,unit_price "unitPrice",subtotal FROM order_items ORDER BY order_item_id'),
             pool.query('SELECT bi.item_id id, bi.bill_id "billId", bi.product_id "productId", bi.quantity, bi.unit_price "unitPrice", bi.subtotal FROM bill_items bi ORDER BY bi.item_id'),
-            pool.query(`SELECT e.expense_id id,e.expense_date::text date,e.description,e.amount,e.notes,u.username "createdByName" FROM expenses e LEFT JOIN app_users u ON u.user_id=e.created_by ORDER BY e.expense_date DESC,e.expense_id DESC`)
+            pool.query(`SELECT e.expense_id id,e.expense_date::text date,e.description,e.amount,e.notes,u.username "createdByName" FROM expenses e LEFT JOIN app_users u ON u.user_id=e.created_by ORDER BY e.expense_date DESC,e.expense_id DESC`),
+            pool.query(`SELECT cp.payment_id id,cp.customer_id "customerId",cp.payment_date::text date,
+                cp.amount,cp.amount-cp.unallocated_amount "allocatedAmount",
+                cp.unallocated_amount "advanceAmount",cp.payment_mode mode,cp.notes,
+                u.display_name "collectedByName"
+                FROM customer_payments cp LEFT JOIN app_users u ON u.user_id=cp.collected_by
+                ORDER BY cp.payment_date DESC,cp.payment_id DESC`)
         ]);
-        res.json({ categories: categories.rows, products: products.rows, customers: customers.rows, bills: bills.rows, inventory: inventory.rows, customerRates: customerRates.rows, orders: orders.rows, orderItems: orderItems.rows, billItems: billItems.rows, expenses: expenses.rows, nextId: { products: 100000, customers: 100000, bills: 100000 } });
+        res.json({ categories: categories.rows, products: products.rows, customers: customers.rows, bills: bills.rows, inventory: inventory.rows, customerRates: customerRates.rows, orders: orders.rows, orderItems: orderItems.rows, billItems: billItems.rows, expenses: expenses.rows, customerPayments: customerPayments.rows, nextId: { products: 100000, customers: 100000, bills: 100000 } });
     } catch (error) { next(error); }
+});
+
+app.get('/api/customer/portal', requireCustomer, async (req, res, next) => {
+    try {
+        const customerId = req.user.customerId;
+        const [profile, products, orders, orderItems, bills, advancePayments] = await Promise.all([
+            pool.query(`SELECT customer_name name,phone,email,address,gst_number gst,photo_data "photoData",latitude,longitude
+                FROM customers WHERE customer_id=$1`, [customerId]),
+            pool.query(`SELECT p.product_id id,p.product_name name,p.unit_type unit,p.stock_qty stock,
+                COALESCE(cr.custom_unit_price,p.unit_price) "unitPrice"
+                FROM products p LEFT JOIN customer_rates cr ON cr.product_id=p.product_id AND cr.customer_id=$1
+                ORDER BY p.product_name`, [customerId]),
+            pool.query(`SELECT order_id id,order_date::text "orderDate",delivery_status "deliveryStatus",
+                delivery_date::text "deliveryDate",notes,bill_id "billId"
+                FROM orders WHERE customer_id=$1 ORDER BY order_date DESC,order_id DESC`, [customerId]),
+            pool.query(`SELECT oi.order_id "orderId",oi.product_id "productId",p.product_name name,
+                oi.quantity,oi.unit_price "unitPrice",oi.subtotal
+                FROM order_items oi JOIN orders o ON o.order_id=oi.order_id
+                JOIN products p ON p.product_id=oi.product_id
+                WHERE o.customer_id=$1 ORDER BY oi.order_item_id`, [customerId]),
+            pool.query(`SELECT bill_id id,bill_date::text date,due_date::text "dueDate",total_amount total,
+                discount_pct discount,final_amount final,paid_amount "paidAmount",balance_amount "balanceAmount",
+                payment_status status,payment_mode mode
+                FROM bills WHERE customer_id=$1 ORDER BY bill_date DESC,bill_id DESC`, [customerId]),
+            pool.query(`SELECT payment_id id,payment_date::text date,amount,unallocated_amount "advanceAmount",
+                amount-unallocated_amount "allocatedAmount",payment_mode mode,notes
+                FROM customer_payments WHERE customer_id=$1 ORDER BY payment_date DESC,payment_id DESC`, [customerId])
+        ]);
+        if (!profile.rows.length) return res.status(404).json({ error: 'Customer profile not found.' });
+        const itemsByOrder = new Map();
+        for (const item of orderItems.rows) {
+            if (!itemsByOrder.has(item.orderId)) itemsByOrder.set(item.orderId, []);
+            itemsByOrder.get(item.orderId).push(item);
+        }
+        res.json({
+            profile: profile.rows[0],
+            products: products.rows,
+            orders: orders.rows.map(order => ({ ...order, items: itemsByOrder.get(order.id) || [] })),
+            bills: bills.rows,
+            advancePayments: advancePayments.rows,
+            advanceCredit: advancePayments.rows.reduce((total, payment) => total + Number(payment.advanceAmount), 0)
+        });
+    } catch (error) { next(error); }
+});
+
+app.put('/api/customer/profile', requireCustomer, async (req, res, next) => {
+    try {
+        const name = String(req.body.name || '').trim();
+        const email = String(req.body.email || '').trim();
+        const address = String(req.body.address || '').trim();
+        const gst = String(req.body.gst || '').trim().toUpperCase();
+        const hasPhoto = Object.prototype.hasOwnProperty.call(req.body, 'photoData');
+        const photoData = req.body.photoData;
+        const hasLatitude = Object.prototype.hasOwnProperty.call(req.body, 'latitude');
+        const hasLongitude = Object.prototype.hasOwnProperty.call(req.body, 'longitude');
+        const hasLocation = hasLatitude || hasLongitude;
+        if (!name || name.length > 150 || email.length > 150 || gst.length > 20) {
+            return res.status(400).json({ error: 'Enter a valid name, email, and GST number.' });
+        }
+        if (hasPhoto && photoData !== null && (typeof photoData !== 'string' ||
+            photoData.length > 1500000 ||
+            !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photoData))) {
+            return res.status(400).json({ error: 'Choose a valid image smaller than 1.5 MB after processing.' });
+        }
+        let latitude = null;
+        let longitude = null;
+        if (hasLocation) {
+            if (!hasLatitude || !hasLongitude) {
+                return res.status(400).json({ error: 'Provide both latitude and longitude.' });
+            }
+            const latitudeValue = req.body.latitude;
+            const longitudeValue = req.body.longitude;
+            const isClearingLocation = (latitudeValue === null || latitudeValue === '') &&
+                (longitudeValue === null || longitudeValue === '');
+            if (!isClearingLocation) {
+                latitude = Number(latitudeValue);
+                longitude = Number(longitudeValue);
+                if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+                    !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+                    return res.status(400).json({ error: 'Enter valid latitude and longitude coordinates.' });
+                }
+            }
+        }
+        await pool.query(`UPDATE customers SET customer_name=$1,email=$2,address=$3,gst_number=$4,
+            photo_data=CASE WHEN $5 THEN $6 ELSE photo_data END,
+            latitude=CASE WHEN $7 THEN $8 ELSE latitude END,
+            longitude=CASE WHEN $7 THEN $9 ELSE longitude END
+            WHERE customer_id=$10`,
+        [name, email || null, address || null, gst || null, hasPhoto, photoData ?? null,
+            hasLocation, latitude, longitude, req.user.customerId]);
+        res.json({ ok: true });
+    } catch (error) { next(error); }
+});
+
+app.put('/api/customer/password', requireCustomer, async (req, res, next) => {
+    try {
+        const currentPassword = String(req.body.currentPassword || '');
+        const newPassword = String(req.body.newPassword || '');
+        if (newPassword.length < 8 || newPassword.length > 200) {
+            return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+        }
+        const result = await pool.query('SELECT password_hash,password_salt FROM customer_accounts WHERE customer_id=$1', [req.user.customerId]);
+        if (!result.rows.length || !passwordMatches(currentPassword, result.rows[0])) {
+            return res.status(400).json({ error: 'Current password is incorrect.' });
+        }
+        const salt = crypto.randomBytes(16).toString('hex');
+        await pool.query('UPDATE customer_accounts SET password_hash=$1,password_salt=$2 WHERE customer_id=$3',
+            [passwordHash(newPassword, salt), salt, req.user.customerId]);
+        res.json({ ok: true });
+    } catch (error) { next(error); }
+});
+
+app.post('/api/customer/orders', requireCustomer, async (req, res, next) => {
+    const client = await pool.connect();
+    try {
+        const items = Array.isArray(req.body.items) ? req.body.items : [];
+        const deliveryDate = String(req.body.deliveryDate || '').trim();
+        const parsedDeliveryDate = new Date(`${deliveryDate}T00:00:00.000Z`);
+        const validDeliveryDate = /^\d{4}-\d{2}-\d{2}$/.test(deliveryDate) &&
+            !Number.isNaN(parsedDeliveryDate.getTime()) &&
+            parsedDeliveryDate.toISOString().slice(0, 10) === deliveryDate &&
+            deliveryDate >= new Date().toISOString().slice(0, 10);
+        if (!items.length || items.length > 100) {
+            return res.status(400).json({ error: 'Add at least one item to your order.' });
+        }
+        if (!validDeliveryDate) {
+            return res.status(400).json({ error: 'Choose a valid expected delivery date that is not in the past.' });
+        }
+        await client.query('BEGIN');
+        const order = await client.query(`INSERT INTO orders(customer_id,order_date,delivery_status,delivery_date,notes,created_by)
+            VALUES($1,CURRENT_DATE,'Pending',$2,$3,NULL) RETURNING order_id`,
+        [req.user.customerId, deliveryDate, String(req.body.notes || '').trim().slice(0, 1000) || null]);
+        const orderId = order.rows[0].order_id;
+        for (const item of items) {
+            const productId = Number(item.productId);
+            const quantity = Number(item.quantity);
+            if (!Number.isInteger(productId) || !Number.isInteger(quantity) || quantity <= 0 || quantity > 100000) {
+                throw new Error('Each order item must have a valid product and quantity.');
+            }
+            const product = await client.query(`SELECT p.unit_price,cr.custom_unit_price
+                FROM products p LEFT JOIN customer_rates cr ON cr.product_id=p.product_id AND cr.customer_id=$1
+                WHERE p.product_id=$2`, [req.user.customerId, productId]);
+            if (!product.rows.length) throw new Error('A selected product is no longer available.');
+            const unitPrice = Number(product.rows[0].custom_unit_price ?? product.rows[0].unit_price);
+            await client.query(`INSERT INTO order_items(order_id,product_id,quantity,unit_price,subtotal)
+                VALUES($1,$2,$3,$4,$5)`, [orderId, productId, quantity, unitPrice, unitPrice * quantity]);
+        }
+        await client.query('COMMIT');
+        res.json({ id: orderId });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        if (error.message.startsWith('Each order item') || error.message.startsWith('A selected product')) {
+            return res.status(400).json({ error: error.message });
+        }
+        next(error);
+    } finally { client.release(); }
+});
+
+app.post('/api/customer-payments', requireAuth, async (req, res, next) => {
+    const client = await pool.connect();
+    let transactionStarted = false;
+    try {
+        const customerId = Number(req.body.customerId);
+        const paymentDate = String(req.body.date || '').trim();
+        const dateValue = new Date(`${paymentDate}T00:00:00.000Z`);
+        const validDate = /^\d{4}-\d{2}-\d{2}$/.test(paymentDate) &&
+            !Number.isNaN(dateValue.getTime()) &&
+            dateValue.toISOString().slice(0, 10) === paymentDate &&
+            paymentDate <= new Date().toISOString().slice(0, 10);
+        const amountInput = req.body.amount;
+        const amount = Number(amountInput);
+        const mode = String(req.body.mode || 'Cash');
+        const notes = String(req.body.notes || '').trim();
+        if (!Number.isInteger(customerId) || !validDate ||
+            amountInput === undefined || amountInput === null || String(amountInput).trim() === '' ||
+            !Number.isFinite(amount) || amount <= 0 || amount > 9999999999.99 ||
+            Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001 ||
+            !['Cash', 'Online', 'Credit'].includes(mode) || notes.length > 500) {
+            return res.status(400).json({ error: 'Enter a customer, valid payment date, amount, and payment mode.' });
+        }
+        const customer = await client.query('SELECT customer_id FROM customers WHERE customer_id=$1', [customerId]);
+        if (!customer.rows.length) return res.status(404).json({ error: 'Customer not found.' });
+
+        await client.query('BEGIN');
+        transactionStarted = true;
+        const payment = await client.query(`INSERT INTO customer_payments
+            (customer_id,payment_date,amount,unallocated_amount,payment_mode,notes,collected_by)
+            VALUES($1,$2,$3,$3,$4,$5,$6) RETURNING payment_id`,
+        [customerId, paymentDate, amount.toFixed(2), mode, notes || null, req.user.userId]);
+        const paymentId = payment.rows[0].payment_id;
+        const totalAppliedAmount = await applyCustomerCredits(client, customerId);
+        const advanceResult = await client.query(
+            `SELECT unallocated_amount,
+                (SELECT COALESCE(SUM(unallocated_amount),0)
+                    FROM customer_payments WHERE customer_id=$2) available_credit
+             FROM customer_payments WHERE payment_id=$1`,
+            [paymentId, customerId]
+        );
+        const advanceAmount = Number(advanceResult.rows[0].unallocated_amount);
+        const availableCredit = Number(advanceResult.rows[0].available_credit);
+        const appliedAmount = Number((amount - advanceAmount).toFixed(2));
+        await addAudit(req, 'RECORD_CUSTOMER_PAYMENT', 'customer_payment', Number(paymentId),
+            `Customer=${customerId}; amount=${amount.toFixed(2)}; applied=${appliedAmount.toFixed(2)}; totalApplied=${totalAppliedAmount.toFixed(2)}; advance=${advanceAmount.toFixed(2)}; mode=${mode}; date=${paymentDate}`,
+            client);
+        await client.query('COMMIT');
+        transactionStarted = false;
+        res.json({ id: paymentId, appliedAmount, advanceAmount, availableCredit });
+    } catch (error) {
+        if (transactionStarted) await client.query('ROLLBACK');
+        next(error);
+    } finally { client.release(); }
 });
 
 app.post('/api/expenses', requireAuth, async (req, res, next) => {
@@ -249,8 +698,17 @@ app.post('/api/customers', requireAuth, async (req, res, next) => {
     try {
         const c = req.body;
         let result;
-        if (c.id) result = await pool.query(`UPDATE customers SET customer_name=$1,phone=$2,email=$3,address=$4,gst_number=$5,credit_limit=$6,repeat_order_days=$7,photo_data=$8,latitude=$9,longitude=$10 WHERE customer_id=$11 RETURNING customer_id`, [c.name, c.phone, c.email, c.address, c.gst, c.credit, c.repeatOrderDays || 30, c.photoData || null, c.latitude ?? null, c.longitude ?? null, c.id]);
-        else result = await pool.query(`INSERT INTO customers(customer_name,phone,email,address,gst_number,credit_limit,repeat_order_days,photo_data,latitude,longitude) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING customer_id`, [c.name, c.phone, c.email, c.address, c.gst, c.credit, c.repeatOrderDays || 30, c.photoData || null, c.latitude ?? null, c.longitude ?? null]);
+        if (c.id) {
+            result = await pool.query(`UPDATE customers SET customer_name=$1,phone=$2,email=$3,address=$4,gst_number=$5,credit_limit=$6,repeat_order_days=$7,photo_data=$8,latitude=$9,longitude=$10 WHERE customer_id=$11 RETURNING customer_id`,
+                [c.name, c.phone, c.email, c.address, c.gst, c.credit, c.repeatOrderDays || 30, c.photoData || null, c.latitude ?? null, c.longitude ?? null, c.id]);
+            if (result.rows.length) await pool.query('UPDATE customer_accounts SET username=$1 WHERE customer_id=$2', [c.phone, c.id]);
+        } else {
+            result = await pool.query(`INSERT INTO customers(customer_name,phone,email,address,gst_number,credit_limit,repeat_order_days,photo_data,latitude,longitude) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING customer_id`,
+                [c.name, c.phone, c.email, c.address, c.gst, c.credit, c.repeatOrderDays || 30, c.photoData || null, c.latitude ?? null, c.longitude ?? null]);
+            const salt = crypto.randomBytes(16).toString('hex');
+            await pool.query(`INSERT INTO customer_accounts(customer_id,username,password_hash,password_salt)
+                VALUES($1,$2,$3,$4)`, [result.rows[0].customer_id, c.phone, passwordHash(`${c.phone}@123`, salt), salt]);
+        }
         res.json({ id: result.rows[0].customer_id });
     } catch (error) { next(error); }
 });
@@ -283,6 +741,7 @@ app.post('/api/bills', requireAuth, async (req, res, next) => {
                 ON CONFLICT (customer_id,product_id)
                 DO UPDATE SET custom_unit_price=EXCLUDED.custom_unit_price,updated_at=CURRENT_TIMESTAMP`, [b.customerId, item.productId, item.unitPrice]);
         }
+        await applyCustomerCredits(client, Number(b.customerId));
         await client.query('COMMIT');
         if (b.orderId) {
             await pool.query(`UPDATE orders SET bill_id=$1 WHERE order_id=$2`, [billId, b.orderId]);
@@ -366,6 +825,47 @@ app.post('/api/orders', requireAuth, async (req, res, next) => {
     } catch (error) { await client.query('ROLLBACK'); next(error); } finally { client.release(); }
 });
 
+app.put('/api/orders/:id', requireAuth, async (req, res, next) => {
+    const client = await pool.connect();
+    try {
+        const items = Array.isArray(req.body.items) ? req.body.items : [];
+        const customerId = Number(req.body.customerId);
+        if (!Number.isInteger(customerId) || !items.length || items.length > 100) {
+            return res.status(400).json({ error: 'Select a customer and add at least one item.' });
+        }
+        await client.query('BEGIN');
+        const existing = await client.query('SELECT bill_id FROM orders WHERE order_id=$1 FOR UPDATE', [req.params.id]);
+        if (!existing.rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Order not found.' });
+        }
+        if (existing.rows[0].bill_id) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'Billed orders cannot be edited.' });
+        }
+        await client.query(`UPDATE orders SET customer_id=$1,order_date=$2,delivery_date=$3,notes=$4 WHERE order_id=$5`,
+            [customerId, req.body.orderDate, req.body.deliveryDate || null, String(req.body.notes || '').trim() || null, req.params.id]);
+        await client.query('DELETE FROM order_items WHERE order_id=$1', [req.params.id]);
+        for (const item of items) {
+            const productId = Number(item.productId);
+            const quantity = Number(item.qty);
+            const unitPrice = Number(item.unitPrice);
+            if (!Number.isInteger(productId) || !Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0) {
+                throw new Error('Each order item must have a valid product, quantity, and rate.');
+            }
+            await client.query(`INSERT INTO order_items(order_id,product_id,quantity,unit_price,subtotal)
+                VALUES($1,$2,$3,$4,$5)`, [req.params.id, productId, quantity, unitPrice, quantity * unitPrice]);
+        }
+        await client.query('COMMIT');
+        await addAudit(req, 'EDIT_ORDER', 'order', Number(req.params.id), `Customer=${customerId}; items=${items.length}`);
+        res.json({ ok: true });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        if (error.message.startsWith('Each order item')) return res.status(400).json({ error: error.message });
+        next(error);
+    } finally { client.release(); }
+});
+
 app.post('/api/orders/:id/status', requireAuth, async (req, res, next) => {
     const client = await pool.connect();
     try {
@@ -387,6 +887,7 @@ app.post('/api/orders/:id/status', requireAuth, async (req, res, next) => {
             for (const item of items.rows) {
                 await client.query(`INSERT INTO bill_items(bill_id,product_id,quantity,unit_price,subtotal) VALUES($1,$2,$3,$4,$5)`, [billId, item.product_id, item.quantity, item.unit_price, item.subtotal]);
             }
+            await applyCustomerCredits(client, Number(order.customer_id));
             await client.query(`UPDATE orders SET bill_id=$1 WHERE order_id=$2`, [billId, req.params.id]);
             await addAudit(req, 'GENERATE_BILL', 'bill', billId, `Auto-generated from delivered order=${req.params.id}; amount=${total}`);
         }

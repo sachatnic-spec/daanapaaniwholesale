@@ -81,7 +81,7 @@
                         </select>
                         <input type="text" id="orderSearch" class="search-input" placeholder="Search order number..."
                             oninput="renderOrders()" />
-                        <button class="btn btn-primary" onclick="openModal('orderModal')">＋ Record Order</button>
+                        <button class="btn btn-primary" onclick="openNewOrder()">＋ Record Order</button>
                     </div>
                 </div>
                 <table class="export_to_pdf" style="width:100%;min-width:680px;">
@@ -107,9 +107,10 @@
     <div class="modal-overlay" id="orderModal">
         <div class="modal" style="max-width:760px">
             <div class="modal-header">
-                <h3>Record New Order</h3><button class="modal-close" onclick="closeModal('orderModal')">✕</button>
+                <h3 id="orderModalTitle">Record New Order</h3><button class="modal-close" onclick="closeModal('orderModal')">✕</button>
             </div>
             <div class="modal-body">
+                <input type="hidden" id="editOrderId" />
                 <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
                     <div class="form-group"><label>Customer *</label><select id="orderCustomer"></select></div>
                     <div class="form-group"><label>Order Date *</label><input type="date" id="orderDate" /></div>
@@ -153,7 +154,7 @@
                 </div>
             </div>
             <div class="modal-footer"><button class="btn btn-outline"
-                    onclick="closeModal('orderModal')">Cancel</button><button class="btn btn-primary"
+                    onclick="closeModal('orderModal')">Cancel</button><button id="saveOrderButton" class="btn btn-primary"
                     onclick="saveOrder()">Record Order</button></div>
         </div>
     </div>
@@ -211,10 +212,54 @@
             const section = document.getElementById('orderCartSection'); section.style.display = orderCart.length ? 'block' : 'none';
             document.getElementById('orderCartBody').innerHTML = orderCart.map((i, index) => `<tr><td>${i.name}</td><td>${i.qty}</td><td>${formatCurrency(i.unitPrice)}</td><td>${formatCurrency(i.subtotal)}</td><td><button class="btn btn-danger btn-sm" onclick="orderCart.splice(${index},1);renderOrderCart()">✕</button></td></tr>`).join('');
         }
+        function editOrder(id) {
+            const order = (DB.orders || []).find(item => item.id === id);
+            if (!order || order.billId) return;
+            document.getElementById('editOrderId').value = order.id;
+            document.getElementById('orderModalTitle').textContent = `Edit Order #${String(order.id).padStart(4, '0')}`;
+            document.getElementById('saveOrderButton').textContent = 'Save Changes';
+            document.getElementById('orderCustomer').value = order.customerId;
+            document.getElementById('orderDate').value = order.orderDate;
+            document.getElementById('orderDeliveryStatus').value = order.deliveryStatus;
+            document.getElementById('orderDeliveryStatus').disabled = true;
+            document.getElementById('orderDeliveryDate').value = order.deliveryDate || '';
+            document.getElementById('orderNotes').value = order.notes || '';
+            orderCart = (DB.orderItems || []).filter(item => item.orderId === id).map(item => {
+                const product = DB.products.find(p => p.id === item.productId);
+                return { productId: item.productId, name: product?.name || 'Product', qty: Number(item.quantity), unitPrice: Number(item.unitPrice), subtotal: Number(item.subtotal) };
+            });
+            renderOrderCart();
+            openModal('orderModal');
+        }
+        function openNewOrder() {
+            document.getElementById('editOrderId').value = '';
+            document.getElementById('orderModalTitle').textContent = 'Record New Order';
+            document.getElementById('saveOrderButton').textContent = 'Record Order';
+            document.getElementById('orderDeliveryStatus').disabled = false;
+            document.getElementById('orderDate').value = todayISO();
+            document.getElementById('orderDeliveryDate').value = '';
+            document.getElementById('orderNotes').value = '';
+            orderCart = [];
+            renderOrderCart();
+            openModal('orderModal');
+        }
         async function saveOrder() {
+            const editId = document.getElementById('editOrderId').value;
             const payload = { customerId: parseInt(document.getElementById('orderCustomer').value), orderDate: document.getElementById('orderDate').value, deliveryStatus: document.getElementById('orderDeliveryStatus').value, deliveryDate: document.getElementById('orderDeliveryDate').value || null, notes: document.getElementById('orderNotes').value.trim(), items: orderCart };
             if (!payload.orderDate || !payload.items.length) { showAlert('Select date and add at least one item.', 'error'); return; }
-            try { await apiRequest('/api/orders', { method: 'POST', body: JSON.stringify(payload) }); DB = await apiRequest('/api/db'); orderCart = []; renderOrderCart(); closeModal('orderModal'); showAlert('Order recorded successfully!'); renderOrders(); } catch (error) { showAlert(error.message, 'error'); }
+            try {
+                await apiRequest(editId ? `/api/orders/${editId}` : '/api/orders', { method: editId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+                DB = await apiRequest('/api/db');
+                orderCart = [];
+                renderOrderCart();
+                closeModal('orderModal');
+                document.getElementById('editOrderId').value = '';
+                document.getElementById('orderModalTitle').textContent = 'Record New Order';
+                document.getElementById('saveOrderButton').textContent = 'Record Order';
+                document.getElementById('orderDeliveryStatus').disabled = false;
+                showAlert(editId ? 'Order updated successfully!' : 'Order recorded successfully!');
+                renderOrders();
+            } catch (error) { showAlert(error.message, 'error'); }
         }
         function renderOrders() {
             const dateFilter = document.getElementById('orderDateFilter').value;
@@ -232,7 +277,7 @@
             document.getElementById('orderTableBody').innerHTML = orders.length ? orders.map(o => {
                 const items = (DB.orderItems || []).filter(i => i.orderId === o.id);
                 const statusClass = o.deliveryStatus === 'Delivered' ? 'badge-green' : o.deliveryStatus === 'In Progress' ? 'badge-blue' : o.deliveryStatus === 'Cancelled' ? 'badge-red' : 'badge-yellow';
-                return `<tr><td>#${String(o.id).padStart(4, '0')}</td><td>${formatDate(o.orderDate)}</td><td>${getCustomerName(o.customerId)}</td><td>${items.length} items</td><td><span class="badge ${statusClass}">${o.deliveryStatus}</span></td><td>${o.deliveryDate ? formatDate(o.deliveryDate) : '—'}</td><td>${o.billId ? '#' + String(o.billId).padStart(4, '0') : '<span class="badge badge-red">Not Billed</span>'}</td><td>${o.createdByName || '—'}</td><td><button class="btn btn-outline btn-sm" onclick="openOrderStatus(${o.id})">Update Status</button></td></tr>`;
+                return `<tr><td>#${String(o.id).padStart(4, '0')}</td><td>${formatDate(o.orderDate)}</td><td>${getCustomerName(o.customerId)}</td><td>${items.length} items</td><td><span class="badge ${statusClass}">${o.deliveryStatus}</span></td><td>${o.deliveryDate ? formatDate(o.deliveryDate) : '—'}</td><td>${o.billId ? '#' + String(o.billId).padStart(4, '0') : '<span class="badge badge-red">Not Billed</span>'}</td><td>${o.createdByName || '—'}</td><td style="display:flex;gap:6px;"><button class="btn btn-outline btn-sm" onclick="openOrderStatus(${o.id})">Update Status</button>${o.billId ? '' : `<button class="btn btn-edit btn-sm" onclick="editOrder(${o.id})">Edit</button>`}</td></tr>`;
             }).join('') : `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">No orders found.</td></tr>`;
         }
         async function openOrderStatus(id) {
