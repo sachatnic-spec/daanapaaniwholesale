@@ -9,7 +9,7 @@ app.use(express.json({ limit: '2mb' }));
 
 const pool = new Pool({
     host: process.env.PGHOST || 'localhost',
-    port: Number(process.env.PGPORT || 5433),
+    port: Number(process.env.PGPORT || 5432),
     database: process.env.PGDATABASE || 'wholesale_shop_db',
     user: process.env.PGUSER || 'postgres',
     password: process.env.PGPASSWORD || 'postgres'

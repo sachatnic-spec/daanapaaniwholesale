@@ -337,6 +337,18 @@ function calculateBillTotals(items, discountPct) {
 //  TABLE PDF EXPORT (print-to-PDF)
 //  Adds an Export PDF button to every table wrapper automatically.
 // ============================================================
+function buildPdfDocumentTitle(type, customerName) {
+  const safePart = value => String(value || 'Unknown')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/,+/g, '') || 'Unknown';
+  const date = new Date();
+  const timestamp = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}_${String(date.getHours()).padStart(2, '0')}-${String(date.getMinutes()).padStart(2, '0')}-${String(date.getSeconds()).padStart(2, '0')}`;
+  const invoiceCustomer = document.getElementById('custName')?.textContent.trim();
+  return `${safePart(customerName || invoiceCustomer || 'All_Customers')},${safePart(type)},${timestamp}`;
+}
+
 function exportTableToPdf(tableWrapper, title) {
   const table = tableWrapper.querySelector('table');
   if (!table) return;
@@ -347,7 +359,8 @@ function exportTableToPdf(tableWrapper, title) {
     return;
   }
 
-  const safeTitle = title || document.title || 'Table Report';
+  const reportTitle = title || document.title || 'Table Report';
+  const pdfTitle = buildPdfDocumentTitle(reportTitle);
   const clonedTable = table.cloneNode(true);
   clonedTable.querySelectorAll('tr[data-pagination-row="true"]').forEach(row => {
     row.hidden = false;
@@ -355,7 +368,7 @@ function exportTableToPdf(tableWrapper, title) {
   });
   clonedTable.querySelectorAll('button').forEach(button => button.remove());
 
-  printWindow.document.write(`<!DOCTYPE html><html><head><title>${safeTitle}</title>
+  printWindow.document.write(`<!DOCTYPE html><html><head><title>${pdfTitle}</title>
     <style>
       body { font-family: Arial, sans-serif; color: #172033; padding: 24px; }
       h1 { font-size: 20px; margin: 0 0 4px; }
@@ -366,7 +379,7 @@ function exportTableToPdf(tableWrapper, title) {
       tr:nth-child(even) td { background: #f8fafc; }
       @media print { @page { size: landscape; margin: 10mm; } button { display:none; } }
     </style></head><body>
-      <h1>${safeTitle}</h1>
+      <h1>${reportTitle}</h1>
       <div class="meta">Generated: ${new Date().toLocaleString('en-IN')} | DaanaPaani Traders</div>
       ${clonedTable.outerHTML}
       <script>window.onload = () => { window.print(); };<\/script>

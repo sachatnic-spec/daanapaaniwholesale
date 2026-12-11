@@ -399,6 +399,7 @@
 
             // Billed To
             document.getElementById('custName').textContent = customer?.name || 'Walk-in Customer';
+            updateInvoiceDocumentTitle();
             document.getElementById('custGst').textContent = customer?.gst || '';
             if (customer?.photoData) {
                 const img = document.getElementById('custPhoto');
@@ -465,6 +466,15 @@
             const wrapper = document.getElementById('invoiceItemsTable')?.closest('.overflow-x-auto');
             if (wrapper) exportTableToPdf(wrapper, 'Tax Invoice - ' + document.getElementById('billNo').textContent);
         }
+
+        function updateInvoiceDocumentTitle() {
+            document.title = buildPdfDocumentTitle(
+                'Tax_Invoice',
+                document.getElementById('custName')?.textContent || 'Walk-in Customer'
+            );
+        }
+
+        window.addEventListener('beforeprint', updateInvoiceDocumentTitle);
 
         // Load bill from URL param ?id=X
         appReady.then(() => {
