@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Account | DaanaPaani Traders</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: { 50: '#f5f3ff', 100: '#ede9fe', 500: '#7c3aed', 600: '#6d28d9', 700: '#5b21b6', 900: '#3b0764' }
+                    },
+                    fontFamily: { sans: ['Inter', 'sans-serif'] }
+                }
+            }
+        };
+    </script>
+    <style>
+        html {
+            scroll-behavior: smooth;
+            scroll-padding-top: 5rem;
+        }
+
+        .portal-toast {
+            position: fixed;
+            top: calc(4.5rem + env(safe-area-inset-top));
+            right: 12px;
+            left: 12px;
+            z-index: 50;
+        }
+
+        @media (min-width: 640px) {
+            .portal-toast {
+                top: 5rem;
+                right: 24px;
+                left: auto;
+                max-width: 24rem;
+            }
+        }
+
+        @media (max-width: 640px) {
+            body {
+                padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+            }
+
+            input,
+            textarea,
+            select {
+                font-size: 16px !important;
+            }
+
+            button {
+                min-height: 44px;
+            }
+
+            .order-action-bar {
+                bottom: calc(4.75rem + env(safe-area-inset-bottom));
+            }
+        }
+    </style>
+</head>
+
+<body class="min-h-screen bg-slate-50 font-sans text-slate-800">
+    <header class="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+            <a href="customer-portal.html" class="flex items-center gap-3">
+                <img src="assets/daana-paani-logo.svg" alt="" class="h-10 w-10 rounded-xl bg-brand-50 p-1.5">
+                <div>
+                    <p class="font-bold text-slate-900">DaanaPaani Traders</p>
+                    <p class="text-xs text-slate-500">Customer account</p>
+                </div>
+            </a>
+            <div class="flex items-center gap-3">
+                <span id="headerName" class="hidden text-sm font-medium text-slate-600 sm:block"></span>
+                <button onclick="logout()" aria-label="Sign out" class="min-h-11 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">
+                    <i class="fa-solid fa-arrow-right-from-bracket sm:mr-1"></i><span class="hidden sm:inline"> Sign out</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-9">
+        <div id="toast" class="portal-toast hidden rounded-xl border px-4 py-3 text-sm font-medium" role="status"></div>
+        <section id="dashboardHero" class="mb-7 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-900 via-brand-700 to-brand-600 p-6 text-white shadow-lg sm:p-8">
+            <div class="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
+                <div>
+                    <p class="text-sm font-semibold uppercase tracking-widest text-brand-100">Your wholesale account</p>
+                    <h1 class="mt-2 break-words text-2xl font-extrabold sm:text-4xl">Welcome, <span id="welcomeName">...</span></h1>
+                    <p class="mt-2 max-w-xl text-sm leading-6 text-brand-100">Place your next order, check deliveries, and keep track of your account balance.</p>
+                </div>
+                <button onclick="showView('order')" class="min-h-12 w-full rounded-xl bg-white px-5 py-3 font-bold text-brand-700 shadow hover:bg-brand-50 sm:w-auto">
+                    <i class="fa-solid fa-basket-shopping mr-2"></i>Place an order
+                </button>
+            </div>
+        </section>
+
+        <section id="dashboardStats" class="mb-6 grid grid-cols-2 gap-3 sm:mb-7 sm:grid-cols-3 sm:gap-4">
+            <article class="col-span-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:col-span-1 sm:p-5">
+                <div class="flex items-center justify-between">
+                    <p class="text-xs font-medium text-slate-500 sm:text-sm">Outstanding balance</p>
+                    <span class="rounded-xl bg-rose-50 p-2 text-rose-600 sm:p-2.5"><i class="fa-solid fa-wallet"></i></span>
+                </div>
+                <p id="statBalance" class="mt-2 break-words text-xl font-extrabold leading-tight text-slate-900 sm:mt-3 sm:text-2xl">₹0.00</p>
+            </article>
+            <article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                <div class="flex items-center justify-between">
+                    <p class="text-xs font-medium text-slate-500 sm:text-sm">Orders</p>
+                    <span class="rounded-xl bg-brand-50 p-2 text-brand-700 sm:p-2.5"><i class="fa-solid fa-box"></i></span>
+                </div>
+                <p id="statOrders" class="mt-2 text-xl font-extrabold text-slate-900 sm:mt-3 sm:text-2xl">0</p>
+            </article>
+            <article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                <div class="flex items-center justify-between">
+                    <p class="text-xs font-medium text-slate-500 sm:text-sm">Invoices</p>
+                    <span class="rounded-xl bg-emerald-50 p-2 text-emerald-700 sm:p-2.5"><i class="fa-solid fa-file-invoice"></i></span>
+                </div>
+                <p id="statBills" class="mt-2 text-xl font-extrabold text-slate-900 sm:mt-3 sm:text-2xl">0</p>
+            </article>
+        </section>
+
+        <nav class="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-1 pt-1 shadow-[0_-8px_24px_rgba(15,23,42,.08)] backdrop-blur sm:static sm:mb-5 sm:flex sm:gap-2 sm:rounded-2xl sm:border sm:p-2 sm:shadow-sm" style="padding-bottom:calc(.25rem + env(safe-area-inset-bottom))" aria-label="Account sections">
+            <button data-view-button="order" aria-pressed="true" onclick="showView('order')" class="view-button flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl bg-brand-600 px-1 py-2 text-[11px] font-semibold text-white sm:min-h-11 sm:flex-row sm:gap-0 sm:px-4 sm:py-2.5 sm:text-sm"><i class="fa-solid fa-basket-shopping sm:mr-1.5"></i>Order</button>
+            <button data-view-button="orders" aria-pressed="false" onclick="showView('orders')" class="view-button flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 sm:min-h-11 sm:flex-row sm:gap-0 sm:px-4 sm:py-2.5 sm:text-sm"><i class="fa-solid fa-box-open sm:mr-1.5"></i>Orders</button>
+            <button data-view-button="balance" aria-pressed="false" onclick="showView('balance')" class="view-button flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 sm:min-h-11 sm:flex-row sm:gap-0 sm:px-4 sm:py-2.5 sm:text-sm"><i class="fa-solid fa-scale-balanced sm:mr-1.5"></i>Balance</button>
+            <button data-view-button="profile" aria-pressed="false" onclick="showView('profile')" class="view-button flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 sm:min-h-11 sm:flex-row sm:gap-0 sm:px-4 sm:py-2.5 sm:text-sm"><i class="fa-solid fa-user sm:mr-1.5"></i>Profile</button>
+        </nav>
+
+        <section id="view-order" class="portal-view">
+            <div id="orderChooseStep" class="space-y-4">
+                <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <div class="border-b border-slate-100 p-4 sm:p-5">
+                        <div>
+                            <p class="text-xs font-bold uppercase tracking-wider text-brand-700">Step 1 of 2</p>
+                            <h2 class="mt-1 text-xl font-bold text-slate-900">Choose products</h2>
+                            <p class="mt-1 text-sm text-slate-500">Tap Add for each item. Set quantities in your cart.</p>
+                        </div>
+                        <button id="repeatOrderButton" onclick="repeatLastOrder()" class="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl border border-brand-100 px-3 text-sm font-bold text-brand-700 hover:bg-brand-50">
+                            <i class="fa-solid fa-rotate-left"></i> Repeat last order
+                        </button>
+                        <label class="relative mt-4 block">
+                            <span class="sr-only">Search products</span>
+                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                            <input id="productSearch" oninput="renderCatalog()" type="search" placeholder="Search products..."
+                                class="min-h-12 w-full rounded-xl border border-slate-200 py-3 pl-10 pr-3 text-base outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100">
+                        </label>
+                    </div>
+                    <div id="catalog" class="divide-y divide-slate-100"></div>
+                </div>
+            </div>
+
+            <div id="orderReviewStep" class="hidden">
+                <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <div class="border-b border-slate-100 p-4 sm:p-5">
+                        <button onclick="showOrderStep('choose')" class="mb-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600">
+                            <i class="fa-solid fa-plus"></i> Add more
+                        </button>
+                        <p class="text-xs font-bold uppercase tracking-wider text-brand-700">Step 2 of 2</p>
+                        <h2 class="mt-1 text-xl font-bold text-slate-900">Review your order</h2>
+                        <p class="mt-1 text-sm text-slate-500">Check items and quantities before placing your order.</p>
+                    </div>
+                    <div id="reviewCart" class="divide-y divide-slate-100"></div>
+                    <div id="emptyCart" class="hidden p-6 text-center">
+                        <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500"><i class="fa-solid fa-basket-shopping"></i></div>
+                        <p class="mt-3 font-semibold text-slate-800">Your cart is empty</p>
+                        <p class="mt-1 text-sm text-slate-500">Add a product to get started.</p>
+                        <button onclick="showOrderStep('choose')" class="mt-4 min-h-11 rounded-xl bg-brand-50 px-4 font-bold text-brand-700">Browse products</button>
+                    </div>
+                    <div id="reviewOrderDetails" class="border-t border-slate-100 p-4 sm:p-5">
+                        <label for="orderDeliveryDate" class="mb-2 block text-sm font-semibold text-slate-700">Expected delivery date</label>
+                        <input id="orderDeliveryDate" type="date" required class="mb-4 min-h-12 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-base outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100">
+                        <label for="orderNotes" class="mb-2 block text-sm font-semibold text-slate-700">Delivery note <span class="font-normal text-slate-400">(optional)</span></label>
+                        <textarea id="orderNotes" rows="3" maxlength="1000" placeholder="Any delivery instructions?"
+                            class="w-full rounded-xl border border-slate-200 px-3 py-3 text-base outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"></textarea>
+                        <p class="mt-3 text-xs leading-5 text-slate-500">Final prices and availability will be confirmed by our team.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-orders" class="portal-view hidden">
+            <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div class="border-b border-slate-100 p-5">
+                    <h2 class="text-lg font-bold text-slate-900">My orders</h2>
+                    <p class="mt-1 text-sm text-slate-500">Track order status and view items in each order.</p>
+                </div>
+                <div id="ordersList" class="divide-y divide-slate-100"></div>
+            </div>
+        </section>
+
+        <section id="view-balance" class="portal-view hidden">
+            <div class="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <article class="rounded-2xl border border-slate-200 bg-white p-5">
+                    <p class="text-sm text-slate-500">Total invoiced</p><p id="balanceInvoiced" class="mt-2 text-xl font-bold"></p>
+                </article>
+                <article class="rounded-2xl border border-slate-200 bg-white p-5">
+                    <p class="text-sm text-slate-500">Total paid</p><p id="balancePaid" class="mt-2 text-xl font-bold text-emerald-700"></p>
+                </article>
+                <article class="rounded-2xl border border-slate-200 bg-white p-5">
+                    <p class="text-sm text-slate-500">Remaining amount</p><p id="balanceDue" class="mt-2 text-xl font-bold text-rose-700"></p>
+                </article>
+                <article class="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+                    <p class="text-sm text-emerald-800">Available on-account credit</p><p id="balanceAdvance" class="mt-2 text-xl font-bold text-emerald-700"></p>
+                </article>
+            </div>
+            <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div class="border-b border-slate-100 p-5">
+                    <h2 class="text-lg font-bold text-slate-900">Invoice statement</h2>
+                    <p class="mt-1 text-sm text-slate-500">Invoice totals, payments recorded, and amounts remaining.</p>
+                </div>
+                <div id="balanceCards" class="divide-y divide-slate-100 sm:hidden"></div>
+                <div class="hidden overflow-x-auto sm:block">
+                    <table class="w-full min-w-[700px] text-left text-sm">
+                        <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                            <tr><th class="px-5 py-3">Invoice</th><th class="px-5 py-3">Date</th><th class="px-5 py-3">Due date</th><th class="px-5 py-3 text-right">Total</th><th class="px-5 py-3 text-right">Paid</th><th class="px-5 py-3 text-right">Remaining</th><th class="px-5 py-3">Status</th></tr>
+                        </thead>
+                        <tbody id="balanceRows" class="divide-y divide-slate-100"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div class="border-b border-slate-100 p-5">
+                    <h2 class="text-lg font-bold text-slate-900">On-account payments</h2>
+                    <p class="mt-1 text-sm text-slate-500">Payments are applied to your oldest unpaid bills first. Any available credit is used for future bills.</p>
+                </div>
+                <div id="advancePaymentCards" class="divide-y divide-slate-100"></div>
+            </div>
+        </section>
+
+        <section id="view-profile" class="portal-view hidden">
+            <div class="grid gap-5 lg:grid-cols-2">
+                <form id="profileForm" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <h2 class="text-lg font-bold text-slate-900">Your profile</h2>
+                    <p class="mb-5 mt-1 text-sm text-slate-500">Your mobile number is your sign-in username and cannot be changed here.</p>
+                    <label class="mb-2 block text-sm font-semibold" for="profilePhotoFile">Profile photo</label>
+                    <div class="mb-4 flex flex-wrap items-center gap-3">
+                        <img id="profilePhotoPreview" src="assets/default-customer.png" alt="Profile photo preview" class="h-20 w-20 rounded-full border border-slate-200 object-cover">
+                        <div class="flex flex-wrap gap-2">
+                            <label for="profilePhotoFile" class="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                                <i class="fa-solid fa-image mr-2"></i>Choose photo
+                            </label>
+                            <input id="profilePhotoFile" type="file" accept="image/*" capture="environment" class="sr-only">
+                            <button type="button" onclick="clearProfilePhoto()" class="min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Remove</button>
+                        </div>
+                    </div>
+                    <label class="mb-1 block text-sm font-semibold">Name</label>
+                    <input id="profileName" required maxlength="150" class="mb-4 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                    <label class="mb-1 block text-sm font-semibold">Mobile number</label>
+                    <input id="profilePhone" readonly class="mb-4 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-500">
+                    <label class="mb-1 block text-sm font-semibold">Email</label>
+                    <input id="profileEmail" type="email" maxlength="150" class="mb-4 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                    <label class="mb-1 block text-sm font-semibold">Address</label>
+                    <textarea id="profileAddress" rows="3" class="mb-4 w-full rounded-xl border border-slate-200 px-3 py-2.5"></textarea>
+                    <label class="mb-2 block text-sm font-semibold">Map location</label>
+                    <div class="mb-2 flex flex-wrap gap-2">
+                        <button type="button" onclick="captureProfileLocation()" class="min-h-11 rounded-xl border border-brand-200 px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50">
+                            <i class="fa-solid fa-location-crosshairs mr-2"></i>Use current location
+                        </button>
+                        <button type="button" onclick="clearProfileLocation()" class="min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Remove location</button>
+                    </div>
+                    <div class="mb-4 grid grid-cols-2 gap-3">
+                        <label class="text-xs font-medium text-slate-500">Latitude
+                            <input id="profileLatitude" type="number" step="any" min="-90" max="90" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                        </label>
+                        <label class="text-xs font-medium text-slate-500">Longitude
+                            <input id="profileLongitude" type="number" step="any" min="-180" max="180" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                        </label>
+                    </div>
+                    <p id="profileLocationStatus" class="mb-4 text-xs text-slate-500">Location not set.</p>
+                    <label class="mb-1 block text-sm font-semibold">GST number</label>
+                    <input id="profileGst" maxlength="20" class="mb-5 w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                    <button class="rounded-xl bg-brand-600 px-5 py-2.5 font-bold text-white hover:bg-brand-700">Save profile</button>
+                </form>
+                <form id="passwordForm" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <h2 class="text-lg font-bold text-slate-900">Change password</h2>
+                    <p class="mb-5 mt-1 text-sm text-slate-500">For your security, replace your first-time password.</p>
+                    <label for="currentPassword" class="mb-1 block text-sm font-semibold">Current password</label>
+                    <div class="relative mb-4">
+                        <input id="currentPassword" type="password" required autocomplete="current-password" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 pr-12">
+                        <button type="button" onclick="togglePasswordVisibility('currentPassword', this)" aria-label="Show current password" aria-pressed="false" class="absolute right-1 top-1/2 min-h-10 -translate-y-1/2 rounded-lg px-3 text-slate-500 hover:bg-slate-100"><i class="fa-solid fa-eye"></i></button>
+                    </div>
+                    <label for="newPassword" class="mb-1 block text-sm font-semibold">New password</label>
+                    <div class="relative mb-4">
+                        <input id="newPassword" type="password" required minlength="8" autocomplete="new-password" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 pr-12">
+                        <button type="button" onclick="togglePasswordVisibility('newPassword', this)" aria-label="Show new password" aria-pressed="false" class="absolute right-1 top-1/2 min-h-10 -translate-y-1/2 rounded-lg px-3 text-slate-500 hover:bg-slate-100"><i class="fa-solid fa-eye"></i></button>
+                    </div>
+                    <label for="confirmPassword" class="mb-1 block text-sm font-semibold">Confirm new password</label>
+                    <div class="relative mb-5">
+                        <input id="confirmPassword" type="password" required minlength="8" autocomplete="new-password" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 pr-12">
+                        <button type="button" onclick="togglePasswordVisibility('confirmPassword', this)" aria-label="Show confirm password" aria-pressed="false" class="absolute right-1 top-1/2 min-h-10 -translate-y-1/2 rounded-lg px-3 text-slate-500 hover:bg-slate-100"><i class="fa-solid fa-eye"></i></button>
+                    </div>
+                    <button class="rounded-xl border border-slate-300 px-5 py-2.5 font-bold text-slate-700 hover:bg-slate-50">Update password</button>
+                </form>
+            </div>
+        </section>
+    </main>
+
+    <dialog id="productPhotosDialog" aria-labelledby="productPhotosTitle" class="m-auto max-h-[90dvh] w-[calc(100%-24px)] max-w-2xl rounded-2xl p-4 backdrop:bg-slate-950/70">
+        <div class="mb-4 flex items-center justify-between gap-3">
+            <h2 id="productPhotosTitle" class="text-lg font-bold text-slate-900">Product photos</h2>
+            <button type="button" onclick="document.getElementById('productPhotosDialog').close()" aria-label="Close product photos" class="min-h-11 rounded-lg border border-slate-200 px-3 text-slate-600">Close</button>
+        </div>
+        <div id="productPhotoGallery" class="grid grid-cols-2 gap-3"></div>
+    </dialog>
+
+    <div id="orderActionBar" class="order-action-bar fixed inset-x-3 z-20 hidden rounded-2xl border border-brand-100 bg-white p-3 shadow-xl sm:bottom-6 sm:left-auto sm:right-6 sm:w-96" aria-live="polite">
+        <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+                <p id="orderActionLabel" class="text-xs font-semibold text-slate-500">Your cart</p>
+                <p id="orderActionTotal" class="truncate font-extrabold text-slate-900">₹0.00</p>
+            </div>
+            <button id="orderActionButton" onclick="continueOrder()" class="min-h-12 shrink-0 rounded-xl bg-brand-600 px-4 py-2 text-sm font-bold text-white hover:bg-brand-700">Review order</button>
+        </div>
+    </div>
+
+    <script>
+        const token = sessionStorage.getItem('authToken');
+        let portalData = { profile: null, products: [], orders: [], bills: [], advancePayments: [], advanceCredit: 0 };
+        let cart = [];
+        let orderStep = 'choose';
+        let orderSubmitting = false;
+        let toastTimer;
+
+        try {
+            const user = JSON.parse(sessionStorage.getItem('authUser') || 'null');
+            if (!token || user?.role !== 'customer') window.location.href = 'login.html';
+        } catch (_) {
+            window.location.href = 'login.html';
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, character => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[character]);
+        }
+        function money(value) {
+            const amount = Number(value) || 0;
+            return '₹' + amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        function togglePasswordVisibility(inputId, button) {
+            const input = document.getElementById(inputId);
+            const visible = input.type === 'password';
+            input.type = visible ? 'text' : 'password';
+            button.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} ${input.labels?.[0]?.textContent.toLowerCase() || 'password'}`);
+            button.setAttribute('aria-pressed', String(visible));
+            button.innerHTML = `<i class="fa-solid fa-eye${visible ? '-slash' : ''}"></i>`;
+        }
+        function date(value) {
+            if (!value) return '—';
+            const parsed = new Date(value);
+            return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        }
+        function tomorrowISODate() {
+            const tomorrow = new Date();
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+        }
+        function notify(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.className = `portal-toast rounded-xl border px-4 py-3 text-sm font-medium ${type === 'error' ? 'border-rose-200 bg-rose-50 text-rose-700 shadow-lg' : 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-lg'}`;
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => { toast.classList.add('hidden'); }, 4500);
+        }
+        async function api(url, options = {}) {
+            const response = await fetch(url, {
+                ...options,
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...(options.headers || {}) }
+            });
+            let data = {};
+            try { data = await response.json(); } catch (_) { /* Empty responses are handled by status below. */ }
+            if (response.status === 401) {
+                sessionStorage.removeItem('authToken');
+                sessionStorage.removeItem('authUser');
+                window.location.href = 'login.html';
+                throw new Error('Your session expired. Please sign in again.');
+            }
+            if (!response.ok) throw new Error(data.error || 'The request could not be completed.');
+            return data;
+        }
+        function showView(name) {
+            const activeSection = document.getElementById(`view-${name}`);
+            document.getElementById('dashboardHero').classList.add('hidden');
+            document.getElementById('dashboardStats').classList.add('hidden');
+            document.querySelectorAll('.portal-view').forEach(section => section.classList.toggle('hidden', section !== activeSection));
+            document.querySelectorAll('.view-button').forEach(button => {
+                const active = button.dataset.viewButton === name;
+                button.className = `view-button flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-semibold whitespace-nowrap sm:min-h-11 sm:flex-row sm:gap-0 sm:px-4 sm:py-2.5 sm:text-sm ${active ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`;
+                button.setAttribute('aria-pressed', String(active));
+            });
+            updateOrderActionBar();
+            activeSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        function showOrderStep(step) {
+            orderStep = step;
+            document.getElementById('orderChooseStep').classList.toggle('hidden', step !== 'choose');
+            document.getElementById('orderReviewStep').classList.toggle('hidden', step !== 'review');
+            renderReviewCart();
+            updateOrderActionBar();
+            document.getElementById('view-order').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        function continueOrder() {
+            if (orderSubmitting) return;
+            if (orderStep === 'choose') {
+                if (!cart.length) return notify('Add at least one product to continue.', 'error');
+                return showOrderStep('review');
+            }
+            placeOrder();
+        }
+        function updateOrderActionBar() {
+            const orderViewActive = !document.getElementById('view-order').classList.contains('hidden');
+            const bar = document.getElementById('orderActionBar');
+            bar.classList.toggle('hidden', !orderViewActive || !cart.length);
+            const quantity = cart.reduce((sum, item) => sum + item.quantity, 0);
+            const subtotal = cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+            document.getElementById('orderActionLabel').textContent = orderStep === 'choose'
+                ? `${quantity} ${quantity === 1 ? 'item' : 'items'} added`
+                : 'Estimated total';
+            document.getElementById('orderActionTotal').textContent = money(subtotal);
+            const actionButton = document.getElementById('orderActionButton');
+            actionButton.textContent = orderStep === 'choose' ? 'Review cart' : (orderSubmitting ? 'Placing…' : 'Place order');
+            actionButton.disabled = orderSubmitting;
+            actionButton.classList.toggle('opacity-60', orderSubmitting);
+        }
+        function renderCatalog() {
+            const search = document.getElementById('productSearch').value.trim().toLowerCase();
+            const products = portalData.products.filter(product => product.name.toLowerCase().includes(search));
+            document.getElementById('catalog').innerHTML = products.length ? products.map(product => `
+                <article class="flex min-w-0 items-center justify-between gap-3 p-4 sm:px-5">
+                    <div class="flex min-w-0 items-center gap-3">
+                        ${Array.isArray(product.photos) && product.photos.length
+                            ? `<button type="button" onclick="openProductPhotos(${Number(product.id)})" aria-label="View ${product.photos.length} photos of ${escapeHtml(product.name)}" class="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                                <img src="${escapeHtml(product.photos[0])}" alt="${escapeHtml(product.name)}" loading="lazy" class="h-full w-full object-cover">
+                                ${product.photos.length > 1 ? `<span class="absolute inset-x-0 bottom-0 bg-slate-950/70 py-0.5 text-center text-[10px] font-bold text-white">${product.photos.length} photos</span>` : ''}
+                            </button>`
+                            : `<div aria-label="No product photo available" class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400"><i class="fa-solid fa-image"></i></div>`}
+                        <div class="min-w-0">
+                            <p class="break-words font-semibold leading-snug text-slate-900">${escapeHtml(product.name)}</p>
+                            <p class="mt-1 text-sm font-bold text-slate-700">${money(product.unitPrice)} <span class="font-normal text-slate-500">/ ${escapeHtml(product.unit || 'unit')}</span></p>
+                            <p id="in-cart-${Number(product.id)}" class="mt-1 text-xs font-semibold text-brand-700 ${cart.some(item => Number(item.productId) === Number(product.id)) ? '' : 'hidden'}">
+                                ${cart.some(item => Number(item.productId) === Number(product.id)) ? `In cart: ${cart.find(item => Number(item.productId) === Number(product.id)).quantity}` : ''}
+                            </p>
+                        </div>
+                    </div>
+                    <button onclick="addToCart(${Number(product.id)})" aria-label="Add ${escapeHtml(product.name)} to order" class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl bg-brand-50 px-4 text-sm font-bold text-brand-700 hover:bg-brand-100">
+                        <i class="fa-solid fa-plus text-xs"></i> Add
+                    </button>
+                </article>`).join('') : '<p class="p-6 text-sm text-slate-500">No matching products found.</p>';
+        }
+        function openProductPhotos(productId) {
+            const product = portalData.products.find(item => Number(item.id) === Number(productId));
+            const photos = Array.isArray(product?.photos) ? product.photos.slice(0, 4) : [];
+            if (!product || !photos.length) return;
+            document.getElementById('productPhotosTitle').textContent = `${product.name} photos`;
+            document.getElementById('productPhotoGallery').innerHTML = photos.map((photo, index) => `
+                <img src="${escapeHtml(photo)}" alt="${escapeHtml(product.name)} photo ${index + 1}" class="max-h-[55dvh] w-full rounded-xl bg-slate-100 object-contain">`
+            ).join('');
+            document.getElementById('productPhotosDialog').showModal();
+        }
+        function addToCart(productId) {
+            const product = portalData.products.find(item => Number(item.id) === Number(productId));
+            if (!product) return notify('This product is no longer available.', 'error');
+            const existing = cart.find(item => Number(item.productId) === Number(productId));
+            if (existing) existing.quantity += 1;
+            else cart.push({ productId: Number(productId), name: product.name, quantity: 1, unitPrice: Number(product.unitPrice) });
+            const count = cart.find(item => Number(item.productId) === Number(productId)).quantity;
+            const inCart = document.getElementById(`in-cart-${productId}`);
+            if (inCart) {
+                inCart.textContent = `In cart: ${count}`;
+                inCart.classList.remove('hidden');
+            }
+            renderReviewCart();
+        }
+        function renderReviewCart() {
+            const hasItems = cart.length > 0;
+            document.getElementById('reviewCart').innerHTML = cart.map(item => `
+                <article class="p-4 sm:px-5">
+                    <p class="break-words font-semibold leading-snug text-slate-900">${escapeHtml(item.name)}</p>
+                    <div class="mt-3 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <p class="text-xs text-slate-500">${money(item.unitPrice)} / unit</p>
+                            <p class="mt-1 text-sm font-bold text-slate-800">${money(item.quantity * item.unitPrice)}</p>
+                        </div>
+                        <div class="flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 p-1">
+                        <button onclick="changeCartQuantity(${Number(item.productId)}, -1)" aria-label="Decrease ${escapeHtml(item.name)} quantity" class="flex h-11 w-11 items-center justify-center rounded-lg text-lg font-semibold text-slate-600 hover:bg-slate-100">−</button>
+                        <span class="min-w-7 text-center text-sm font-bold text-slate-900">${item.quantity}</span>
+                        <button onclick="changeCartQuantity(${Number(item.productId)}, 1)" aria-label="Increase ${escapeHtml(item.name)} quantity" class="flex h-11 w-11 items-center justify-center rounded-lg text-lg font-semibold text-brand-700 hover:bg-brand-50">+</button>
+                        </div>
+                    </div>
+                </article>`).join('');
+            document.getElementById('emptyCart').classList.toggle('hidden', hasItems);
+            document.getElementById('reviewOrderDetails').classList.toggle('hidden', !hasItems);
+            updateOrderActionBar();
+        }
+        function changeCartQuantity(productId, change) {
+            const item = cart.find(entry => Number(entry.productId) === Number(productId));
+            if (!item) return;
+            item.quantity += change;
+            if (item.quantity <= 0) cart = cart.filter(entry => Number(entry.productId) !== Number(productId));
+            const inCart = document.getElementById(`in-cart-${productId}`);
+            const remaining = cart.find(entry => Number(entry.productId) === Number(productId));
+            if (inCart) {
+                inCart.textContent = remaining ? `In cart: ${remaining.quantity}` : '';
+                inCart.classList.toggle('hidden', !remaining);
+            }
+            renderReviewCart();
+        }
+        function repeatLastOrder() {
+            const lastOrder = portalData.orders.find(order => order.deliveryStatus !== 'Cancelled' && order.items.length);
+            if (!lastOrder) return notify('There is no previous order to repeat.', 'error');
+            lastOrder.items.forEach(item => {
+                const product = portalData.products.find(entry => Number(entry.id) === Number(item.productId));
+                if (product) {
+                    const existing = cart.find(entry => Number(entry.productId) === Number(product.id));
+                    if (existing) existing.quantity += Number(item.quantity);
+                    else cart.push({ productId: Number(product.id), name: product.name, quantity: Number(item.quantity), unitPrice: Number(product.unitPrice) });
+                }
+            });
+            renderCatalog();
+            showView('order');
+            showOrderStep('review');
+            notify('Your last order is ready. Check quantities before placing.');
+        }
+        async function placeOrder() {
+            if (orderSubmitting) return;
+            if (!cart.length) return notify('Add at least one product before placing your order.', 'error');
+            const deliveryDate = document.getElementById('orderDeliveryDate').value;
+            if (!deliveryDate) return notify('Choose an expected delivery date.', 'error');
+            orderSubmitting = true;
+            updateOrderActionBar();
+            try {
+                const result = await api('/api/customer/orders', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        items: cart.map(item => ({ productId: item.productId, quantity: item.quantity })),
+                        deliveryDate,
+                        notes: document.getElementById('orderNotes').value.trim()
+                    })
+                });
+                orderStep = 'choose';
+                cart = [];
+                document.getElementById('orderDeliveryDate').value = tomorrowISODate();
+                document.getElementById('orderDeliveryDate').min = tomorrowISODate();
+                document.getElementById('orderNotes').value = '';
+                await loadPortal();
+                showView('orders');
+                notify(`Order #${String(result.id).padStart(4, '0')} placed. Our team will confirm it shortly.`);
+            } catch (error) { notify(error.message, 'error'); }
+            finally {
+                orderSubmitting = false;
+                updateOrderActionBar();
+            }
+        }
+        function renderOrders() {
+            const root = document.getElementById('ordersList');
+            if (!portalData.orders.length) {
+                root.innerHTML = '<p class="p-6 text-sm text-slate-500">No orders yet. Place your first order to see it here.</p>';
+                return;
+            }
+            root.innerHTML = portalData.orders.map(order => {
+                const total = order.items.reduce((sum, item) => sum + Number(item.subtotal), 0);
+                const status = escapeHtml(order.deliveryStatus || 'Pending');
+                const statusClass = status === 'Delivered' ? 'bg-emerald-50 text-emerald-700' : status === 'Cancelled' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800';
+                return `<article class="p-5">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div><p class="font-bold text-slate-900">Order #${String(order.id).padStart(4, '0')}</p><p class="mt-1 text-xs text-slate-500">${date(order.orderDate)}${order.deliveryDate ? ` · Delivery ${date(order.deliveryDate)}` : ''}</p></div>
+                        <span class="rounded-full px-3 py-1 text-xs font-bold ${statusClass}">${status}</span>
+                    </div>
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <p class="text-sm text-slate-600">${order.items.map(item => `${escapeHtml(item.name)} × ${Number(item.quantity)}`).join(' · ') || 'No items'}</p>
+                        <p class="whitespace-nowrap text-sm font-bold">${money(total)}</p>
+                    </div>
+                    ${order.billId ? `<p class="mt-2 text-xs text-slate-500">Invoice #${String(order.billId).padStart(4, '0')} is available in your balance sheet.</p>` : ''}
+                    ${order.notes ? `<p class="mt-2 text-xs text-slate-500">Note: ${escapeHtml(order.notes)}</p>` : ''}
+                </article>`;
+            }).join('');
+        }
+        function renderBalance() {
+            const totals = portalData.bills.reduce((result, bill) => {
+                result.invoiced += Number(bill.final) || 0;
+                result.paid += Number(bill.paidAmount) || 0;
+                result.due += Math.max(0, (Number(bill.final) || 0) - (Number(bill.paidAmount) || 0));
+                return result;
+            }, { invoiced: 0, paid: 0, due: 0 });
+            document.getElementById('balanceInvoiced').textContent = money(totals.invoiced);
+            document.getElementById('balancePaid').textContent = money(totals.paid);
+            document.getElementById('balanceDue').textContent = money(totals.due);
+            document.getElementById('balanceAdvance').textContent = money(portalData.advanceCredit);
+            document.getElementById('statBalance').textContent = money(totals.due);
+            document.getElementById('statBills').textContent = portalData.bills.length;
+            document.getElementById('balanceRows').innerHTML = portalData.bills.length ? portalData.bills.map(bill => {
+                const remaining = Math.max(0, Number(bill.final) - Number(bill.paidAmount));
+                const status = remaining === 0 ? 'Paid' : Number(bill.paidAmount) > 0 ? 'Partial' : 'Unpaid';
+                const badge = status === 'Paid' ? 'bg-emerald-50 text-emerald-700' : status === 'Partial' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700';
+                return `<tr>
+                    <td class="px-5 py-4 font-semibold">#${String(bill.id).padStart(4, '0')}</td>
+                    <td class="px-5 py-4">${date(bill.date)}</td><td class="px-5 py-4">${date(bill.dueDate)}</td>
+                    <td class="px-5 py-4 text-right">${money(bill.final)}</td>
+                    <td class="px-5 py-4 text-right text-emerald-700">${money(bill.paidAmount)}</td>
+                    <td class="px-5 py-4 text-right font-semibold ${remaining ? 'text-rose-700' : 'text-slate-700'}">${money(remaining)}</td>
+                    <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-xs font-bold ${badge}">${status}</span></td>
+                </tr>`;
+            }).join('') : '<tr><td colspan="7" class="px-5 py-8 text-center text-slate-500">No invoices on your account.</td></tr>';
+            document.getElementById('balanceCards').innerHTML = portalData.bills.length ? portalData.bills.map(bill => {
+                const remaining = Math.max(0, Number(bill.final) - Number(bill.paidAmount));
+                const status = remaining === 0 ? 'Paid' : Number(bill.paidAmount) > 0 ? 'Partial' : 'Unpaid';
+                const badge = status === 'Paid' ? 'bg-emerald-50 text-emerald-700' : status === 'Partial' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700';
+                return `<article class="p-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div><p class="font-bold text-slate-900">Invoice #${String(bill.id).padStart(4, '0')}</p><p class="mt-1 text-xs text-slate-500">${date(bill.date)}${bill.dueDate ? ` · Due ${date(bill.dueDate)}` : ''}</p></div>
+                        <span class="rounded-full px-2.5 py-1 text-xs font-bold ${badge}">${status}</span>
+                    </div>
+                    <dl class="mt-4 grid grid-cols-2 gap-3 text-xs">
+                        <div><dt class="text-slate-500">Total</dt><dd class="mt-1 font-semibold text-slate-800">${money(bill.final)}</dd></div>
+                        <div><dt class="text-slate-500">Paid</dt><dd class="mt-1 font-semibold text-emerald-700">${money(bill.paidAmount)}</dd></div>
+                        <div><dt class="text-slate-500">Remaining</dt><dd class="mt-1 font-semibold ${remaining ? 'text-rose-700' : 'text-slate-800'}">${money(remaining)}</dd></div>
+                    </dl>
+                </article>`;
+            }).join('') : '<p class="p-5 text-center text-sm text-slate-500">No invoices on your account.</p>';
+            document.getElementById('advancePaymentCards').innerHTML = portalData.advancePayments.length ? portalData.advancePayments.map(payment => `
+                <article class="p-4 sm:flex sm:items-center sm:justify-between sm:gap-4">
+                    <div>
+                        <p class="font-semibold text-slate-900">${date(payment.date)} · ${escapeHtml(payment.mode || 'Payment')}</p>
+                        <p class="mt-1 text-xs text-slate-500">Payment #${String(payment.id).padStart(4, '0')}${payment.notes ? ` · ${escapeHtml(payment.notes)}` : ''}</p>
+                    </div>
+                    <dl class="mt-3 grid grid-cols-3 gap-3 text-xs sm:mt-0 sm:min-w-80">
+                        <div><dt class="text-slate-500">Received</dt><dd class="mt-1 font-semibold text-slate-800">${money(payment.amount)}</dd></div>
+                        <div><dt class="text-slate-500">Applied</dt><dd class="mt-1 font-semibold text-slate-800">${money(payment.allocatedAmount)}</dd></div>
+                        <div><dt class="text-slate-500">Available credit</dt><dd class="mt-1 font-semibold text-emerald-700">${money(payment.advanceAmount)}</dd></div>
+                    </dl>
+                </article>`).join('') : '<p class="p-5 text-center text-sm text-slate-500">No on-account payments recorded.</p>';
+        }
+        function renderProfile() {
+            const profile = portalData.profile;
+            document.getElementById('headerName').textContent = profile.name;
+            document.getElementById('welcomeName').textContent = profile.name.split(/\s+/)[0];
+            document.getElementById('profileName').value = profile.name || '';
+            document.getElementById('profilePhone').value = profile.phone || '';
+            document.getElementById('profileEmail').value = profile.email || '';
+            document.getElementById('profileAddress').value = profile.address || '';
+            document.getElementById('profileGst').value = profile.gst || '';
+            const photoPreview = document.getElementById('profilePhotoPreview');
+            photoPreview.src = profile.photoData || 'assets/default-customer.png';
+            photoPreview.dataset.photoData = profile.photoData || '';
+            document.getElementById('profileLatitude').value = profile.latitude ?? '';
+            document.getElementById('profileLongitude').value = profile.longitude ?? '';
+            updateProfileLocationStatus();
+        }
+        function updateProfileLocationStatus() {
+            const latitude = document.getElementById('profileLatitude').value;
+            const longitude = document.getElementById('profileLongitude').value;
+            const status = document.getElementById('profileLocationStatus');
+            status.textContent = latitude !== '' && longitude !== ''
+                ? `Saved coordinates: ${Number(latitude).toFixed(6)}, ${Number(longitude).toFixed(6)}`
+                : 'Location not set.';
+        }
+        function clearProfileLocation() {
+            document.getElementById('profileLatitude').value = '';
+            document.getElementById('profileLongitude').value = '';
+            updateProfileLocationStatus();
+        }
+        function captureProfileLocation() {
+            if (!navigator.geolocation) return notify('Location is not supported by this browser.', 'error');
+            const status = document.getElementById('profileLocationStatus');
+            status.textContent = 'Getting your location…';
+            navigator.geolocation.getCurrentPosition(position => {
+                document.getElementById('profileLatitude').value = position.coords.latitude;
+                document.getElementById('profileLongitude').value = position.coords.longitude;
+                updateProfileLocationStatus();
+            }, error => {
+                status.textContent = 'Could not get your location.';
+                notify(error.message || 'Unable to get your location.', 'error');
+            }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+        }
+        function clearProfilePhoto() {
+            const preview = document.getElementById('profilePhotoPreview');
+            preview.src = 'assets/default-customer.png';
+            preview.dataset.photoData = '';
+            document.getElementById('profilePhotoFile').value = '';
+        }
+        function previewProfilePhoto(file) {
+            if (!file) return;
+            if (!file.type.startsWith('image/')) return notify('Choose a valid image file.', 'error');
+            if (file.size > 10 * 1024 * 1024) return notify('Choose an image smaller than 10 MB.', 'error');
+            const reader = new FileReader();
+            reader.onerror = () => notify('The selected photo could not be read.', 'error');
+            reader.onload = () => {
+                const image = new Image();
+                image.onerror = () => notify('The selected photo could not be opened.', 'error');
+                image.onload = () => {
+                    const maxSize = 800;
+                    const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.round(image.width * scale);
+                    canvas.height = Math.round(image.height * scale);
+                    const context = canvas.getContext('2d');
+                    if (!context) return notify('Photo editing is not supported by this browser.', 'error');
+                    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                    const preview = document.getElementById('profilePhotoPreview');
+                    preview.src = dataUrl;
+                    preview.dataset.photoData = dataUrl;
+                };
+                image.src = reader.result;
+            };
+            reader.readAsDataURL(file);
+        }
+        async function loadPortal() {
+            portalData = await api('/api/customer/portal');
+            document.getElementById('statOrders').textContent = portalData.orders.length;
+            renderCatalog();
+            renderReviewCart();
+            renderOrders();
+            renderBalance();
+            renderProfile();
+            const hasRepeatableOrder = portalData.orders.some(order => order.deliveryStatus !== 'Cancelled' && order.items.length);
+            document.getElementById('repeatOrderButton').classList.toggle('hidden', !hasRepeatableOrder);
+        }
+        async function logout() {
+            try { await api('/api/auth/logout', { method: 'POST' }); }
+            finally {
+                sessionStorage.removeItem('authToken');
+                sessionStorage.removeItem('authUser');
+                window.location.href = 'login.html';
+            }
+        }
+        document.getElementById('profileForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            const latitudeValue = document.getElementById('profileLatitude').value;
+            const longitudeValue = document.getElementById('profileLongitude').value;
+            if ((latitudeValue === '') !== (longitudeValue === '')) return notify('Enter both latitude and longitude.', 'error');
+            try {
+                await api('/api/customer/profile', {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                        name: document.getElementById('profileName').value.trim(),
+                        email: document.getElementById('profileEmail').value.trim(),
+                        address: document.getElementById('profileAddress').value.trim(),
+                        gst: document.getElementById('profileGst').value.trim(),
+                        photoData: document.getElementById('profilePhotoPreview').dataset.photoData || null,
+                        latitude: latitudeValue === '' ? null : Number(latitudeValue),
+                        longitude: longitudeValue === '' ? null : Number(longitudeValue)
+                    })
+                });
+                await loadPortal();
+                notify('Profile saved.');
+            } catch (error) { notify(error.message, 'error'); }
+        });
+        document.getElementById('profilePhotoFile').addEventListener('change', event => {
+            previewProfilePhoto(event.target.files?.[0]);
+        });
+        document.getElementById('orderDeliveryDate').min = tomorrowISODate();
+        document.getElementById('orderDeliveryDate').value = tomorrowISODate();
+        ['profileLatitude', 'profileLongitude'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateProfileLocationStatus);
+        });
+        document.getElementById('passwordForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            const newPassword = document.getElementById('newPassword').value;
+            if (newPassword !== document.getElementById('confirmPassword').value) return notify('The new passwords do not match.', 'error');
+            try {
+                await api('/api/customer/password', {
+                    method: 'PUT',
+                    body: JSON.stringify({ currentPassword: document.getElementById('currentPassword').value, newPassword })
+                });
+                event.target.reset();
+                notify('Password updated.');
+            } catch (error) { notify(error.message, 'error'); }
+        });
+        loadPortal().catch(error => notify(error.message, 'error'));
+    </script>
+</body>
+
+</html>

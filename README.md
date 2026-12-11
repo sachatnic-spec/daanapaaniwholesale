@@ -45,6 +45,7 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 
 ### 📦 Product Management
 - Add, edit, and delete products
+- Admins can add up to four product photos (at least one required); customers can view them while ordering
 - Categorize products (Groceries, Electronics, Beverages, etc.)
 - Set selling price, cost price, and unit type
 - View profit margin per product
@@ -54,6 +55,8 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 - Set and manage credit limits
 - View complete purchase history per customer
 - Search and filter customers
+- Customers can sign in with their mobile number, place/repeat orders with an expected delivery date (defaulting to tomorrow), view invoices and balances, and edit their profile (mobile number is fixed)
+- New customer accounts use `<mobile number>@123` as the initial password; customers can change it from their profile
 
 ### 🗄️ Inventory Management
 - Real-time stock tracking
@@ -63,8 +66,10 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 
 ### 🧾 Billing System
 - Create itemized invoices with multiple products
+- SuperAdmins can edit bill items, unit prices, discounts, and due dates before any payment is recorded; inventory is adjusted with the bill
 - Auto-calculate GST (18%) and discounts
 - Mark bills as Paid / Unpaid / Partial
+- Record customer on-account payments; apply them to the oldest unpaid bills first and automatically use any surplus as credit on future bills
 - Print-ready bill receipts
 - Filter bills by payment status
 
@@ -73,6 +78,14 @@ Developed as a **BTech CSE final/mini project** to demonstrate skills in:
 - Low stock alert table
 - Pending bills list
 - Recent transactions table
+
+### 📈 SuperAdmin Performance
+- A SuperAdmin-only report shows bill count and value, staff-attributed orders, bill-payment events, on-account collections, expenses, and tracked activity by staff account.
+- Review results by month and set editable monthly targets for each staff account: billed value, bills, staff-attributed orders, on-account collections, bill-payment events, expense budgets, and tracked actions. Expense targets are maximum budgets; the other targets are minimum goals.
+- Customer-submitted orders are not attributed to staff, and their counts are excluded.
+- There is no built-in SuperAdmin username or password. The login uses the values configured in the server environment.
+- Provision the account by setting `SUPERADMIN_USERNAME` and `SUPERADMIN_PASSWORD` in the server environment before starting the backend. Both must be set together; the password must be 12 to 200 characters. If neither is set, no SuperAdmin account is created. Optional `SUPERADMIN_DISPLAY_NAME` controls its display name.
+- The configured account is created or updated at server startup, including resetting its password to the configured value. Keep these environment variables secure and do not commit them to source control.
 
 ---
 

@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Team Performance | DaanaPaani Traders</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <style>
+    .performance-filters {
+      display: flex;
+      align-items: end;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .performance-filters .form-group {
+      margin: 0;
+      min-width: 150px;
+    }
+
+    .performance-filters label {
+      display: block;
+      margin-bottom: 6px;
+    }
+
+    .performance-filters input {
+      min-height: 42px;
+    }
+
+    .performance-users {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+      gap: 16px;
+    }
+
+    .performance-user {
+      min-width: 0;
+      background: var(--navy-mid);
+      border: 1px solid var(--navy-light);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+
+    .performance-user h2 {
+      font-family: 'DM Serif Display', serif;
+      font-size: 19px;
+      margin: 0 0 5px;
+    }
+
+    .performance-role {
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: capitalize;
+    }
+
+    .performance-user dl {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px 12px;
+      margin: 18px 0 0;
+      font-size: 13px;
+    }
+
+    .performance-user dt {
+      color: var(--muted);
+    }
+
+    .performance-user dd {
+      margin: 0;
+      text-align: right;
+      font-weight: 600;
+    }
+
+    .performance-note {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .performance-targets {
+      margin-top: 20px;
+      border-top: 1px solid var(--navy-light);
+      padding-top: 16px;
+    }
+
+    .performance-targets h3 {
+      margin: 0 0 12px;
+      font-size: 15px;
+    }
+
+    .target-progress-row {
+      margin: 12px 0;
+    }
+
+    .target-progress-label {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      margin-bottom: 5px;
+    }
+
+    .target-progress-label span:last-child {
+      text-align: right;
+      font-weight: 600;
+    }
+
+    .target-progress-track {
+      height: 7px;
+      border-radius: 6px;
+      background: var(--navy-light);
+      overflow: hidden;
+    }
+
+    .target-progress-fill {
+      height: 100%;
+      background: var(--amber);
+      border-radius: inherit;
+    }
+
+    .target-progress-fill.is-met {
+      background: var(--green);
+    }
+
+    .target-progress-fill.is-over {
+      background: var(--red);
+    }
+
+    .performance-target-editor {
+      margin-top: 16px;
+      border: 1px solid var(--navy-light);
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .performance-target-editor summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .performance-target-form {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .performance-target-form label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .performance-target-form input {
+      width: 100%;
+      min-height: 38px;
+    }
+
+    .performance-target-form .btn,
+    .target-save-status {
+      grid-column: 1 / -1;
+    }
+
+    .target-save-status {
+      min-height: 16px;
+      font-size: 12px;
+    }
+
+    @media (max-width: 600px) {
+      .performance-filters,
+      .performance-filters .form-group {
+        width: 100%;
+      }
+
+      .performance-filters .btn {
+        width: 100%;
+        min-height: 44px;
+      }
+
+      .performance-target-form {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <img class="brand-logo" src="assets/daana-paani-logo.svg" alt="DaanaPaani Traders" />
+      <h2>DaanaPaani Traders</h2>
+      <small>Good Food • Brighter Tomorrows</small>
+    </div>
+    <ul class="sidebar-nav">
+      <li class="nav-label">Management</li>
+      <li><a href="superadmin.html" class="active"><span class="nav-icon">📈</span> Team Performance</a></li>
+      <li><a href="billing.html"><span class="nav-icon">🧾</span> Billing</a></li>
+    </ul>
+    <div class="sidebar-footer">DaanaPaani Traders &nbsp;|&nbsp; PostgreSQL</div>
+  </nav>
+
+  <div id="sidebarOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:99;"></div>
+  <main class="main-content">
+    <header class="topbar">
+      <div style="display:flex;align-items:center;gap:14px;">
+        <button class="hamburger" id="hamburger" type="button" aria-label="Open menu">☰</button>
+        <h1>📈 Team Performance</h1>
+      </div>
+      <div class="topbar-right">
+        <span class="topbar-date" id="currentDate"></span>
+      </div>
+    </header>
+
+    <div class="page-wrapper">
+      <section class="card" style="margin-bottom:20px;">
+        <div class="section-header" style="align-items:flex-start;gap:18px;flex-wrap:wrap;">
+          <div>
+            <h2>Operational overview</h2>
+            <p class="performance-note">Monthly results are compared with per-user targets. Staff-attributed orders exclude orders submitted directly by customers. Expense targets are maximum budgets.</p>
+          </div>
+          <form id="performanceFilters" class="performance-filters">
+            <div class="form-group">
+                <label for="reportMonth">Report month</label>
+                <input id="reportMonth" type="month" required />
+            </div>
+              <button class="btn btn-primary" type="submit">Show month</button>
+          </form>
+        </div>
+      </section>
+
+      <div id="performanceError" class="alert alert-error" role="alert"></div>
+      <div id="performanceSummary" class="stats-grid" aria-live="polite"></div>
+      <p class="performance-note" id="performanceRange"></p>
+      <section>
+        <h2 style="margin:22px 0 14px;">Staff performance</h2>
+        <div class="performance-users" id="performanceUsers" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="js/app.js"></script>
+  <script>
+    const moneyFormat = new Intl.NumberFormat('en-IN', {
+      style: 'currency', currency: 'INR', maximumFractionDigits: 2
+    });
+    const countFormat = new Intl.NumberFormat('en-IN');
+    const targetDefinitions = [
+      { key: 'billedValue', reportKey: 'targetBilledValue', actualKey: 'invoiceValue', label: 'Billed value', kind: 'amount' },
+      { key: 'billsCreated', reportKey: 'targetBillsCreated', actualKey: 'billsCreated', label: 'Bills created', kind: 'count' },
+      { key: 'ordersCreated', reportKey: 'targetOrdersCreated', actualKey: 'ordersCreated', label: 'Staff-attributed orders', kind: 'count' },
+      { key: 'accountPaymentAmount', reportKey: 'targetAccountPaymentAmount', actualKey: 'accountPaymentAmount', label: 'On-account collected', kind: 'amount' },
+      { key: 'billPayments', reportKey: 'targetBillPayments', actualKey: 'billPayments', label: 'Bill payment events', kind: 'count' },
+      { key: 'expenseBudget', reportKey: 'targetExpenseBudget', actualKey: 'expenseAmount', label: 'Expense budget', kind: 'amount', isLimit: true },
+      { key: 'trackedActions', reportKey: 'targetTrackedActions', actualKey: 'trackedActions', label: 'Tracked actions', kind: 'count' }
+    ];
+
+    function formatTargetValue(definition, value) {
+      return definition.kind === 'amount'
+        ? moneyFormat.format(value)
+        : countFormat.format(value);
+    }
+
+    function renderSummary(users) {
+      const totals = users.reduce((result, user) => {
+        result.bills += Number(user.billsCreated || 0);
+        result.invoiceValue += Number(user.invoiceValue || 0);
+        result.orders += Number(user.ordersCreated || 0);
+        result.billPayments += Number(user.billPayments || 0);
+        result.accountPayments += Number(user.accountPaymentAmount || 0);
+        result.expenses += Number(user.expenseAmount || 0);
+        result.expenseCount += Number(user.expensesRecorded || 0);
+        result.actions += Number(user.trackedActions || 0);
+        return result;
+      }, { bills: 0, invoiceValue: 0, orders: 0, billPayments: 0, accountPayments: 0, expenses: 0, expenseCount: 0, actions: 0 });
+
+      const metrics = [
+        ['Bills created', countFormat.format(totals.bills), `${moneyFormat.format(totals.invoiceValue)} billed`],
+        ['Staff-attributed orders', countFormat.format(totals.orders), 'Customer-submitted orders excluded'],
+        ['Bill payment events', countFormat.format(totals.billPayments), 'Recorded against bills'],
+        ['On-account collected', moneyFormat.format(totals.accountPayments), 'Customer advance payments'],
+        ['Expense value', moneyFormat.format(totals.expenses), `${countFormat.format(totals.expenseCount)} expenses recorded`],
+        ['Tracked actions', countFormat.format(totals.actions), 'Audit log events']
+      ];
+      const summary = document.getElementById('performanceSummary');
+      summary.replaceChildren();
+      metrics.forEach(([label, value, note]) => {
+        const card = document.createElement('article');
+        card.className = 'stat-card';
+        const info = document.createElement('div');
+        info.className = 'stat-info';
+        const heading = document.createElement('h3');
+        heading.textContent = value;
+        const name = document.createElement('p');
+        name.textContent = label;
+        const detail = document.createElement('small');
+        detail.textContent = note;
+        info.append(heading, name, detail);
+        card.appendChild(info);
+        summary.appendChild(card);
+      });
+    }
+
+    function renderTargetProgress(user) {
+      const section = document.createElement('section');
+      section.className = 'performance-targets';
+      const heading = document.createElement('h3');
+      heading.textContent = 'Monthly targets';
+      section.appendChild(heading);
+      const configuredTargets = targetDefinitions.filter(definition =>
+        user[definition.reportKey] !== null && user[definition.reportKey] !== undefined);
+      if (!configuredTargets.length) {
+        const empty = document.createElement('p');
+        empty.className = 'performance-note';
+        empty.textContent = 'Targets have not been set for this user yet.';
+        section.appendChild(empty);
+        return section;
+      }
+
+      configuredTargets.forEach(definition => {
+        const target = Number(user[definition.reportKey]);
+        const actual = Number(user[definition.actualKey] || 0);
+        const percent = target > 0 ? actual / target * 100 : actual > 0 ? 100 : 0;
+        const isMet = definition.isLimit ? actual <= target : actual >= target;
+        const row = document.createElement('div');
+        row.className = 'target-progress-row';
+        const labels = document.createElement('div');
+        labels.className = 'target-progress-label';
+        const label = document.createElement('span');
+        label.textContent = definition.label;
+        const value = document.createElement('span');
+        value.textContent = `${formatTargetValue(definition, actual)} / ${formatTargetValue(definition, target)}`;
+        labels.append(label, value);
+        const track = document.createElement('div');
+        track.className = 'target-progress-track';
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '100');
+        track.setAttribute('aria-valuenow', String(Math.min(Math.round(percent), 100)));
+        track.setAttribute('aria-label', `${definition.label}: ${formatTargetValue(definition, actual)} of ${formatTargetValue(definition, target)}`);
+        const fill = document.createElement('div');
+        fill.className = `target-progress-fill ${isMet ? 'is-met' : definition.isLimit ? 'is-over' : ''}`;
+        fill.style.width = `${Math.min(percent, 100)}%`;
+        track.appendChild(fill);
+        const status = document.createElement('small');
+        status.className = 'performance-note';
+        if (definition.isLimit) {
+          status.textContent = isMet
+            ? target === 0 ? 'No expenses recorded against a zero budget' : `${Math.round(percent)}% of budget used`
+            : `Over budget by ${moneyFormat.format(actual - target)}`;
+        } else {
+          status.textContent = isMet
+            ? 'Target reached'
+            : target === 0 ? 'Target is zero' : `${Math.round(percent)}% of target`;
+        }
+        row.append(labels, track, status);
+        section.appendChild(row);
+      });
+      return section;
+    }
+
+    function renderTargetEditor(user, month) {
+      const details = document.createElement('details');
+      details.className = 'performance-target-editor';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Set or edit monthly targets';
+      const form = document.createElement('form');
+      form.className = 'performance-target-form';
+      const inputs = {};
+      targetDefinitions.forEach(definition => {
+        const fieldId = `target-${user.id}-${definition.key}`;
+        const field = document.createElement('div');
+        const label = document.createElement('label');
+        label.htmlFor = fieldId;
+        label.textContent = definition.isLimit ? `${definition.label} (maximum)` : definition.label;
+        const input = document.createElement('input');
+        input.id = fieldId;
+        input.name = definition.key;
+        input.type = 'number';
+        input.min = '0';
+        input.step = definition.kind === 'amount' ? '0.01' : '1';
+        input.value = user[definition.reportKey] == null ? '' : user[definition.reportKey];
+        input.setAttribute('aria-label', label.textContent);
+        field.append(label, input);
+        form.appendChild(field);
+        inputs[definition.key] = input;
+      });
+
+      const submit = document.createElement('button');
+      submit.className = 'btn btn-primary btn-sm';
+      submit.type = 'submit';
+      submit.textContent = 'Save targets';
+      const status = document.createElement('div');
+      status.className = 'target-save-status';
+      status.setAttribute('aria-live', 'polite');
+      form.append(submit, status);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        submit.disabled = true;
+        status.textContent = 'Saving...';
+        const targets = {};
+        targetDefinitions.forEach(definition => {
+          const value = inputs[definition.key].value;
+          targets[definition.key] = value === '' ? null : Number(value);
+        });
+        try {
+          await apiRequest(`/api/superadmin/performance/targets/${user.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ periodStart: `${month}-01`, targets })
+          });
+          await loadPerformance(month);
+        } catch (error) {
+          status.textContent = error.message || 'Could not save targets.';
+        } finally {
+          submit.disabled = false;
+        }
+      });
+      details.append(summary, form);
+      return details;
+    }
+
+    function renderUsers(users, month) {
+      const container = document.getElementById('performanceUsers');
+      container.replaceChildren();
+      if (!users.length) {
+        const empty = document.createElement('p');
+        empty.className = 'performance-note';
+        empty.textContent = 'No staff accounts were found for this report.';
+        container.appendChild(empty);
+        return;
+      }
+
+      users.forEach(user => {
+        const card = document.createElement('article');
+        card.className = 'performance-user';
+        const name = document.createElement('h2');
+        name.textContent = user.displayName || user.username;
+        const role = document.createElement('div');
+        role.className = 'performance-role';
+        role.textContent = `${user.role}${user.isActive ? '' : ' · inactive'}`;
+        const metrics = [
+          ['Bills created', countFormat.format(Number(user.billsCreated || 0))],
+          ['Billed value', moneyFormat.format(Number(user.invoiceValue || 0))],
+          ['Staff-attributed orders', countFormat.format(Number(user.ordersCreated || 0))],
+          ['Bill payment events', countFormat.format(Number(user.billPayments || 0))],
+          ['On-account payments', `${countFormat.format(Number(user.accountPayments || 0))} · ${moneyFormat.format(Number(user.accountPaymentAmount || 0))}`],
+          ['Expenses recorded', `${countFormat.format(Number(user.expensesRecorded || 0))} · ${moneyFormat.format(Number(user.expenseAmount || 0))}`],
+          ['Tracked actions', countFormat.format(Number(user.trackedActions || 0))]
+        ];
+        const list = document.createElement('dl');
+        metrics.forEach(([label, value]) => {
+          const term = document.createElement('dt');
+          term.textContent = label;
+          const description = document.createElement('dd');
+          description.textContent = value;
+          list.append(term, description);
+        });
+        card.append(name, role, list);
+        card.appendChild(renderTargetProgress(user));
+        card.appendChild(renderTargetEditor(user, month));
+        container.appendChild(card);
+      });
+    }
+
+    async function loadPerformance(month) {
+      const errorBox = document.getElementById('performanceError');
+      const usersContainer = document.getElementById('performanceUsers');
+      errorBox.textContent = '';
+      errorBox.className = 'alert alert-error';
+      usersContainer.replaceChildren();
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        errorBox.textContent = 'Choose a valid report month.';
+        errorBox.className = 'alert alert-error show';
+        return;
+      }
+      const [year, monthNumber] = month.split('-').map(Number);
+      const from = `${month}-01`;
+      const endDay = new Date(year, monthNumber, 0).getDate();
+      const to = `${month}-${String(endDay).padStart(2, '0')}`;
+      try {
+        const report = await apiRequest(`/api/superadmin/performance?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+        renderSummary(report.users);
+        renderUsers(report.users, month);
+        document.getElementById('performanceRange').textContent = `Showing ${new Intl.DateTimeFormat('en-IN', {
+          month: 'long', year: 'numeric'
+        }).format(new Date(`${from}T00:00:00`))}`;
+      } catch (error) {
+        errorBox.textContent = error.message || 'Could not load the performance report.';
+        errorBox.className = 'alert alert-error show';
+      }
+    }
+
+    const today = new Date();
+    const currentMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    document.getElementById('reportMonth').value = currentMonth;
+    document.getElementById('performanceFilters').addEventListener('submit', event => {
+      event.preventDefault();
+      const month = document.getElementById('reportMonth').value;
+      if (month) {
+        loadPerformance(month);
+      } else {
+        const errorBox = document.getElementById('performanceError');
+        errorBox.textContent = 'Choose a valid report month.';
+        errorBox.className = 'alert alert-error show';
+      }
+    });
+    loadPerformance(currentMonth);
+  </script>
+</body>
+
+</html>

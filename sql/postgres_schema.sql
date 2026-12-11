@@ -32,6 +32,7 @@ CREATE TABLE products (
     unit_type VARCHAR(50) NOT NULL DEFAULT 'piece',
     stock_qty INTEGER NOT NULL DEFAULT 0,
     reorder_level INTEGER NOT NULL DEFAULT 10,
+    photos JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(photos)='array' AND jsonb_array_length(photos)<=4),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

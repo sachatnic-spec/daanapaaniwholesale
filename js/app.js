@@ -10,6 +10,25 @@
 if (!sessionStorage.getItem('authToken') && !window.location.pathname.endsWith('login.html')) {
   window.location.href = 'login.html';
 }
+const signedInUser = (() => {
+  try { return JSON.parse(sessionStorage.getItem('authUser') || 'null'); }
+  catch (_) { return null; }
+})();
+if (signedInUser?.role === 'customer' &&
+  !window.location.pathname.endsWith('customer-portal.html') &&
+  !window.location.pathname.endsWith('login.html')) {
+  window.location.href = 'customer-portal.html';
+}
+if (signedInUser?.role === 'superadmin' &&
+  !window.location.pathname.endsWith('superadmin.html') &&
+  !window.location.pathname.endsWith('billing.html') &&
+  !window.location.pathname.endsWith('login.html')) {
+  window.location.href = 'superadmin.html';
+}
+if (signedInUser && signedInUser.role !== 'superadmin' &&
+  window.location.pathname.endsWith('superadmin.html')) {
+  window.location.href = signedInUser.role === 'customer' ? 'customer-portal.html' : 'index.html';
+}
 
 // ============================================================
 //  MOCK DATA STORE (simulates MySQL database rows in browser)
@@ -87,11 +106,13 @@ async function apiRequest(url, options = {}) {
 }
 
 // Load the initial application state from PostgreSQL through the Node API.
-const appReady = apiRequest('/api/db')
-  .then(data => { DB = data; return DB; })
-  .catch(error => {
-    console.error('Could not load PostgreSQL data:', error);
-  });
+const appReady = window.location.pathname.endsWith('superadmin.html')
+  ? Promise.resolve(DB)
+  : apiRequest('/api/db')
+    .then(data => { DB = data; return DB; })
+    .catch(error => {
+      console.error('Could not load PostgreSQL data:', error);
+    });
 
 // ============================================================
 //  UTILITY FUNCTIONS
@@ -210,6 +231,13 @@ function initSidebar() {
   const hamburger = document.getElementById('hamburger');
   const sidebar = document.querySelector('.sidebar');
   const overlay = document.getElementById('sidebarOverlay');
+  const nav = document.querySelector('.sidebar-nav');
+
+  if (signedInUser?.role === 'superadmin' && nav && !nav.querySelector('a[href="superadmin.html"]')) {
+    const item = document.createElement('li');
+    item.innerHTML = '<a href="superadmin.html"><span class="nav-icon">📈</span> Team Performance</a>';
+    nav.appendChild(item);
+  }
 
   if (hamburger && sidebar) {
     hamburger.addEventListener('click', (event) => {
