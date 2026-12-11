@@ -9,7 +9,7 @@ app.use(express.json({ limit: '10mb' }));
 
 const pool = new Pool({
     host: process.env.PGHOST || 'localhost',
-    port: Number(process.env.PGPORT || 5433),
+    port: Number(process.env.PGPORT || 5432),
     database: process.env.PGDATABASE || 'wholesale_shop_db',
     user: process.env.PGUSER || 'postgres',
     password: process.env.PGPASSWORD || 'postgres'
@@ -1214,6 +1214,7 @@ app.post('/api/orders/:id/status', requireAuth, async (req, res, next) => {
     } catch (error) { await client.query('ROLLBACK'); next(error); } finally { client.release(); }
 });
 
+app.get('/', (_req, res) => res.sendFile(path.join(__dirname, '..', 'landing.html')));
 app.use(express.static(path.join(__dirname, '..')));
 app.use((error, _req, res, _next) => { console.error(error); res.status(500).json({ error: error.message }); });
 
